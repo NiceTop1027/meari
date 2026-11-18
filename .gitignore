@@ -13,3 +13,7 @@ Packages/MeariKit/Package.resolved
 
 # Local evaluation data (PLAN 11.2)
 Eval/data/
+
+# 출처·라이선스 기록이 없는 시험 음성 (이 Mac에만 둔다)
+phase0/samples/commons/
+phase0/samples/*.wav
