@@ -2,7 +2,7 @@ DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/Debug/Meari.app
 XCODEBUILD := xcodebuild -project Meari.xcodeproj -scheme Meari -derivedDataPath $(DERIVED)
 
-.PHONY: build run sample test clean
+.PHONY: build run sample test icon clean
 
 build:
 	$(XCODEBUILD) -configuration Debug build -quiet
@@ -19,6 +19,10 @@ sample: build
 
 test:
 	swift test --package-path Packages/MeariKit
+
+# Design/AppIcon/AppIcon.svg → App/Assets.xcassets/AppIcon.appiconset
+icon:
+	Design/AppIcon/make-appiconset.sh
 
 clean:
 	rm -rf build

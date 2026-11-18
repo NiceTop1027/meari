@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4F95FF"/>
+      <stop offset="1" stop-color="#1C4FDB"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E9F0FC"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.28"/>
+    </filter>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0A1F66" flood-opacity="0.3"/>
+    </filter>
+    <clipPath id="body"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <!-- 말풍선 모양 (꼬리 왼쪽 아래) -->
+    <path id="b" d="M 330 300 H 640 A 110 110 0 0 1 750 410 V 560 A 110 110 0 0 1 640 670 H 420 L 320 750 L 336 666 A 110 110 0 0 1 220 560 V 410 A 110 110 0 0 1 330 300 Z"/>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)" filter="url(#shadow)"/>
+  <g clip-path="url(#body)">
+    <!-- 메아리: 같은 말풍선이 오른쪽 위로 옅어지며 퍼진다 -->
+    <use href="#b" transform="translate(96,-62)" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="22"/>
+    <use href="#b" transform="translate(48,-31)" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="22"/>
+  </g>
+  <use href="#b" fill="url(#bubble)" filter="url(#lift)"/>
+  <!-- 말풍선 안 글줄 -->
+  <rect x="300" y="420" width="300" height="38" rx="19" fill="#3B82FF"/>
+  <rect x="300" y="500" width="200" height="38" rx="19" fill="#3B82FF" fill-opacity="0.45"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1"/>
+</svg>
