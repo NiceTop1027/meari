@@ -9,6 +9,8 @@ public enum NIMError: Error, CustomStringConvertible, Sendable {
     case http(status: Int, message: String)
     case invalidResponse(String)
     case network(String)
+    /// 스트리밍 중 서버가 응답하지 않음 (첫 글자 없음 · 중간에 멈춤 · 전체 시간 초과) → 다음 모델로 넘어간다
+    case stalled(String)
     case noUsableModel(available: [String])
 
     public var description: String {
@@ -21,6 +23,7 @@ public enum NIMError: Error, CustomStringConvertible, Sendable {
         case .http(let status, let message): "NIM 오류 \(status): \(message)"
         case .invalidResponse(let detail): "NIM 응답을 읽지 못했어요: \(detail)"
         case .network(let detail): "네트워크 오류: \(detail)"
+        case .stalled(let detail): "NIM 서버가 응답하지 않아요 (\(detail))"
         case .noUsableModel(let available): "쓸 수 있는 노트 모델이 없어요 (목록 \(available.count)개)."
         }
     }
@@ -157,6 +160,129 @@ public struct NIMClient: Sendable {
         )
     }
 
+    /// 스트리밍(SSE)으로 받는다. 글자가 오고 있으면 끝까지 기다리고, 서버가 멈추면 빨리 포기한다.
+    /// - firstTokenTimeout: 첫 글자가 이 시간 안에 안 오면 포기
+    /// - idleTimeout: 글자가 오다가 이 시간 동안 멈추면 포기
+    /// - totalTimeout: 전체 상한
+    public func chatStream(
+        model: String,
+        messages: [ChatMessage],
+        temperature: Double = 0.2,
+        maxTokens: Int = 8_192,
+        jsonMode: Bool = true,
+        disableThinking: Bool = false,
+        firstTokenTimeout: TimeInterval = 20,
+        idleTimeout: TimeInterval = 30,
+        totalTimeout: TimeInterval = 300
+    ) async throws -> ChatResult {
+        struct Body: Encodable {
+            struct ResponseFormat: Encodable { var type: String }
+            struct TemplateArgs: Encodable { var thinking: Bool; var enable_thinking: Bool }
+            var model: String
+            var messages: [ChatMessage]
+            var temperature: Double
+            var max_tokens: Int
+            var stream: Bool
+            var response_format: ResponseFormat?
+            var chat_template_kwargs: TemplateArgs?
+        }
+        var request = URLRequest(url: baseURL.appendingPathComponent("chat/completions"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = totalTimeout + 5
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(Body(
+            model: model, messages: messages, temperature: temperature, max_tokens: maxTokens, stream: true,
+            response_format: jsonMode ? .init(type: "json_object") : nil,
+            chat_template_kwargs: disableThinking ? .init(thinking: false, enable_thinking: false) : nil
+        ))
+
+        let started = Date()
+        let state = StreamWatch()
+        let session = session
+        let reader = Task { () throws -> StreamOutcome in
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { throw NIMError.invalidResponse("HTTP 응답 아님") }
+            if !(200..<300).contains(http.statusCode) {
+                var data = Data()
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count > 64_000 { break }
+                }
+                try Self.check(http, data: data, model: model)
+            }
+            var outcome = StreamOutcome()
+            for try await line in bytes.lines {
+                state.touch()
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { break }
+                guard let data = payload.data(using: .utf8),
+                      let chunk = try? JSONDecoder().decode(StreamChunk.self, from: data) else { continue }
+                outcome.model = chunk.model ?? outcome.model
+                if let usage = chunk.usage {
+                    outcome.promptTokens = usage.prompt_tokens
+                    outcome.completionTokens = usage.completion_tokens
+                }
+                guard let choice = chunk.choices?.first else { continue }
+                if let text = choice.delta?.content, !text.isEmpty {
+                    outcome.content += text
+                    state.gotToken()
+                }
+                if let reasoning = choice.delta?.reasoning_content, !reasoning.isEmpty {
+                    outcome.reasoningCharacters += reasoning.count
+                    state.gotToken()
+                }
+                if let finish = choice.finish_reason { outcome.finishReason = finish }
+            }
+            return outcome
+        }
+        let watchdog = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                let snapshot = state.snapshot()
+                let now = Date()
+                var reason: String?
+                if !snapshot.gotToken, now.timeIntervalSince(started) > firstTokenTimeout {
+                    reason = "첫 글자가 \(Int(firstTokenTimeout))초 동안 없음"
+                } else if snapshot.gotToken, now.timeIntervalSince(snapshot.lastActivity) > idleTimeout {
+                    reason = "\(Int(idleTimeout))초 동안 멈춤"
+                } else if now.timeIntervalSince(started) > totalTimeout {
+                    reason = "전체 \(Int(totalTimeout))초 초과"
+                }
+                if let reason {
+                    state.fail(reason)
+                    reader.cancel()
+                    return
+                }
+            }
+        }
+        defer { watchdog.cancel() }
+
+        let outcome: StreamOutcome
+        do {
+            outcome = try await reader.value
+        } catch {
+            if let reason = state.snapshot().failure { throw NIMError.stalled(reason) }
+            if let error = error as? NIMError { throw error }
+            throw NIMError.network(error.localizedDescription)
+        }
+        if let reason = state.snapshot().failure { throw NIMError.stalled(reason) }
+        guard !outcome.content.isEmpty else { throw NIMError.invalidResponse("빈 응답") }
+        if outcome.finishReason == "length" {
+            throw NIMError.invalidResponse("출력이 최대 길이(\(maxTokens)토큰)에서 잘렸어요")
+        }
+        return ChatResult(
+            content: outcome.content,
+            reasoningCharacters: outcome.reasoningCharacters,
+            model: outcome.model ?? model,
+            promptTokens: outcome.promptTokens,
+            completionTokens: outcome.completionTokens,
+            latency: Date().timeIntervalSince(started)
+        )
+    }
+
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
             let (data, response) = try await session.data(for: request)
@@ -206,6 +332,16 @@ public enum NIMModelPicker {
         "mistralai/mistral-large-4-1t-a52b",
         "google/gemma-4-31b-it",
     ]
+
+    /// 쓸 수 있는 정밀 모델을 선호 순서대로 (막히면 다음 것으로 넘어갈 때 쓴다).
+    public static func ranked(from available: [String], candidates: [String] = qualityCandidates) -> [String] {
+        let set = Set(available)
+        var result = candidates.filter(set.contains)
+        if let fallback = pick(from: available.filter { !result.contains($0) }, candidates: []), !result.contains(fallback) {
+            result.append(fallback)
+        }
+        return result
+    }
 
     public static func pick(from available: [String], candidates: [String] = qualityCandidates) -> String? {
         let set = Set(available)
@@ -257,4 +393,39 @@ public struct UsageLog: Sendable {
             try? line.write(to: url)
         }
     }
+}
+
+
+/// SSE 조각 (`chat.completion.chunk`)
+struct StreamChunk: Decodable {
+    struct Choice: Decodable {
+        struct Delta: Decodable { var content: String?; var reasoning_content: String? }
+        var delta: Delta?
+        var finish_reason: String?
+    }
+    struct Usage: Decodable { var prompt_tokens: Int?; var completion_tokens: Int? }
+    var model: String?
+    var choices: [Choice]?
+    var usage: Usage?
+}
+
+struct StreamOutcome: Sendable {
+    var content = ""
+    var reasoningCharacters = 0
+    var model: String?
+    var finishReason: String?
+    var promptTokens: Int?
+    var completionTokens: Int?
+}
+
+/// 스트리밍 감시 상태 (읽는 쪽과 감시하는 쪽이 같이 쓴다)
+final class StreamWatch: @unchecked Sendable {
+    struct Snapshot { var gotToken: Bool; var lastActivity: Date; var failure: String? }
+    private let lock = NSLock()
+    private var value = Snapshot(gotToken: false, lastActivity: .now, failure: nil)
+
+    func touch() { lock.withLock { value.lastActivity = .now } }
+    func gotToken() { lock.withLock { value.gotToken = true; value.lastActivity = .now } }
+    func fail(_ reason: String) { lock.withLock { if value.failure == nil { value.failure = reason } } }
+    func snapshot() -> Snapshot { lock.withLock { value } }
 }

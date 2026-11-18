@@ -75,6 +75,12 @@ public struct Note: Hashable, Codable, Sendable {
     public var generatedAt: Date?
     /// 스크립트가 너무 짧아 만들지 않은 경우 등
     public var skippedReason: String?
+    /// 2단계 노트 (N-05): "quick" = 빠른 모델로 먼저 만든 노트, "final" = 정밀 노트. 예전 노트는 nil(정밀로 본다).
+    public var stage: String?
+
+    public var isQuick: Bool { stage == Note.quickStage }
+    public static let quickStage = "quick"
+    public static let finalStage = "final"
 
     public init(
         title: String? = nil,

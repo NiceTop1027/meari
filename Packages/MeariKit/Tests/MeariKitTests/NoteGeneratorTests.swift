@@ -76,6 +76,25 @@ struct NoteGeneratorTests {
         #expect(messages[1].content.contains("exam_points (시험 포인트)"))
     }
 
+    /// 빠른 모델이 cites를 빼먹었을 때 (2026-11-19 실제로 7개 전부 빈 cites)
+    @Test func missingCitesAreLinkedToMatchingLines() throws {
+        let content = #"{"title":"t","sections":{"summary":[{"text":"라운드 로빈은 타임 퀀텀만큼 돌아가면서 실행한다","cites":[]}],"concepts":[{"text":"양자 컴퓨터의 원리","cites":[]}]}}"#
+        let raw = try #require(NoteGenerator.parse(content))
+        let note = NoteGenerator.build(raw: raw, template: .lecture, segments: segments)
+        let linked = note.items("summary")[0]
+        #expect(linked.cites == [1])
+        #expect(linked.evidence == 60)
+        #expect(!linked.needsReview)               // 글자가 충분히 겹치면 통과
+        let unrelated = note.items("concepts")[0]
+        #expect(unrelated.cites.isEmpty)           // 스크립트에 없는 내용은 근거를 만들지 않는다
+        #expect(unrelated.needsReview)
+    }
+
+    @Test func rankedModelsKeepPreferenceOrder() {
+        let available = ["google/gemma-4-31b-it", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-super-vl-120b-a12b", "x/embed"]
+        #expect(NIMModelPicker.ranked(from: available) == ["moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-super-vl-120b-a12b", "google/gemma-4-31b-it"])
+    }
+
     @Test func pickerPrefersCandidatesThenFallsBackByName() {
         #expect(NIMModelPicker.pick(from: ["a/b", "google/gemma-4-31b-it", "moonshotai/kimi-k3.1-pro"]) == "moonshotai/kimi-k3.1-pro")
         #expect(NIMModelPicker.pick(from: ["nvidia/nv-embedqa-e5", "meta/llama-3.3-70b-instruct"]) == "meta/llama-3.3-70b-instruct")
@@ -108,6 +127,21 @@ struct NoteGeneratorTests {
         #expect(MockNIMProtocol.sawJSONMode)
         #expect(MockNIMProtocol.retriedWithoutJSONMode) // 첫 요청 400 → response_format 없이 재시도
     }
+
+    /// 서버가 아무 응답도 안 하면 첫 글자 제한 시간 안에 포기한다 (2026-11-19: 60~180초씩 기다렸다).
+    @Test func silentServerIsAbandonedQuickly() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SilentProtocol.self]
+        let client = NIMClient(apiKey: "nvapi-test", session: URLSession(configuration: configuration))
+        let started = Date()
+        do {
+            _ = try await client.chatStream(model: "m", messages: [.user("안녕")], firstTokenTimeout: 0.6, idleTimeout: 0.6, totalTimeout: 5)
+            Issue.record("멈춘 서버인데 답이 왔다")
+        } catch NIMError.stalled(let reason) {
+            #expect(reason.contains("첫 글자"))
+        }
+        #expect(Date().timeIntervalSince(started) < 2.5)
+    }
 }
 
 final class MockNIMProtocol: URLProtocol, @unchecked Sendable {
@@ -133,8 +167,15 @@ final class MockNIMProtocol: URLProtocol, @unchecked Sendable {
             } else {
                 Self.retriedWithoutJSONMode = true
                 let content = #"<think>생각</think>{"title":"CPU 스케줄링","tags":["운영체제"],"sections":{"summary":[{"text":"CPU 스케줄링을 배웠다.","cites":["S0"]}],"exam_points":[{"text":"타임 퀀텀이 너무 작으면 문맥 교환이 잦아진다","cites":["S2"]}]}}"#
-                let escaped = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content]]], "model": "moonshotai/kimi-k3.1-pro", "usage": ["prompt_tokens": 100, "completion_tokens": 50]])
-                json = String(data: escaped, encoding: .utf8)!
+                // 스트리밍(SSE): 내용을 두 조각으로 나눠 보낸다
+                let half = content.index(content.startIndex, offsetBy: content.count / 2)
+                func event(_ object: [String: Any]) -> String {
+                    "data: " + String(data: try! JSONSerialization.data(withJSONObject: object), encoding: .utf8)! + "\n\n"
+                }
+                json = event(["model": "moonshotai/kimi-k3.1-pro", "choices": [["delta": ["role": "assistant"]]]])
+                    + event(["choices": [["delta": ["content": String(content[..<half])]]]])
+                    + event(["choices": [["delta": ["content": String(content[half...])], "finish_reason": "stop"]]])
+                    + "data: [DONE]\n\n"
             }
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
@@ -159,4 +200,13 @@ final class MockNIMProtocol: URLProtocol, @unchecked Sendable {
         stream.close()
         return data
     }
+}
+
+
+/// 요청을 받고 아무것도 보내지 않는 서버
+final class SilentProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
 }

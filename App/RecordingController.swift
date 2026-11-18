@@ -12,7 +12,21 @@ final class RecordingController {
     private let limiter = RequestRateLimiter()
     /// NIM 계정 전체 약 40 RPM → 예산 36 (8.3 v0: L4만)
     private let nimLimiter = RequestRateLimiter(limit: 36)
-    private var cachedNoteModel: String?
+    private var cachedNoteModels: [String] = []
+    private var cachedFastModels: [String] = []
+    /// 응답이 없었던 모델은 잠시 건너뛴다 (막힌 서버를 노트마다 30초씩 기다리지 않게)
+    private var stalledUntil: [String: Date] = [:]
+
+    private func preferResponsive(_ models: [String]) -> [String] {
+        let ready = models.filter { (stalledUntil[$0] ?? .distantPast) <= .now }
+        return ready.isEmpty ? models : ready
+    }
+
+    private func noteStall(_ error: Error, model: String) {
+        guard case NIMError.stalled = error else { return }
+        stalledUntil[model] = Date().addingTimeInterval(15 * 60)
+        trace("\(model) 15분 동안 건너뜀 (응답 없음)")
+    }
     private var unusableModels: Set<String> = []
     private var processing: Set<String> = []
     private let log = Logger(subsystem: "com.me.meari", category: "pipeline")
@@ -206,7 +220,7 @@ final class RecordingController {
             model.library.reloadSessions()
             for manifest in store.allManifests()
             where manifest.state == .finalized || manifest.state == .transcribing
-                || (manifest.state == .transcribed && !store.hasNote(id: manifest.id)) {
+                || (manifest.state == .transcribed && needsNoteWork(manifest.id)) {
                 process(manifest)
             }
         }
@@ -306,63 +320,128 @@ final class RecordingController {
         }
     }
 
+    /// 노트가 없거나 빠른 노트만 있으면 할 일이 남아 있다.
+    private func needsNoteWork(_ id: String) -> Bool {
+        guard let note = store.loadNote(id: id) else { return true }
+        return note.isQuick
+    }
+
+    /// 2단계 노트 (N-05):
+    /// 1) 빠른 모델(질문 답변과 같은 lightning)로 먼저 만들어 바로 보여 준다.
+    /// 2) 정밀 모델(kimi)로 다시 만들어 바꿔치기한다. 느리거나 실패해도 빠른 노트는 남는다.
+    /// 2026-11-19: kimi 무료 서버가 72초 녹음에 95초, 다시 만들기는 끝나지 않는 일이 있었다.
     private func generateNoteIfNeeded(_ current: inout SessionManifest) async {
         let id = current.id
-        guard current.state == .transcribed, !store.hasNote(id: id), let transcript = store.loadTranscript(id: id) else { return }
+        guard current.state == .transcribed, needsNoteWork(id), let transcript = store.loadTranscript(id: id) else { return }
         guard let key = await Self.key(.nim) else {
             trace("NIM 키 없음 → 노트 대기 \(id)")
             model.library.setWaiting(.nim, for: id)
             return
         }
         model.library.setWaiting(nil, for: id)
-        model.library.setDetail("노트 만드는 중", for: id)
         let client = NIMClient(apiKey: key)
         let noteStarted = Date()
-        do {
-            var note: Note?
-            for _ in 0..<2 {
-                let modelID = try await noteModel(client: client)
+
+        // 1단계: 빠른 노트 (아직 아무 노트도 없을 때만). 첫 글자가 15초 안에 안 오면 다음 빠른 모델로.
+        if store.loadNote(id: id) == nil {
+            model.library.setDetail("빠른 노트 만드는 중", for: id)
+            for fast in preferResponsive(await fastModels(client: client)).prefix(2) {
                 do {
-                    trace("노트 생성 시작 \(id) model=\(modelID) 줄 \(transcript.segments.count)")
-                    note = try await NoteGenerator.generate(
-                        transcript: transcript, manifest: current, client: client,
-                        model: modelID, limiter: nimLimiter, usage: store.usageLog
+                    trace("빠른 노트 시작 \(id) model=\(fast) 줄 \(transcript.segments.count)")
+                    let quick = try await NoteGenerator.generate(
+                        transcript: transcript, manifest: current, client: client, model: fast,
+                        limiter: nimLimiter, usage: store.usageLog,
+                        stage: Note.quickStage, timeout: 90, firstTokenTimeout: 15, maxRetries: 0
                     )
+                    try store.save(quick, for: id)
+                    applyTitle(from: quick, to: &current)
+                    trace("빠른 노트 완료 \(id) \(seconds(since: noteStarted))초 \(fast) 항목 \(quick.allLines.count) 검증필요 \(quick.reviewCount)\(quick.skippedReason.map { " (\($0))" } ?? "")")
+                    if quick.skippedReason != nil { return }  // 너무 짧은 녹음 → 정밀본도 필요 없다
+                    model.library.reloadSessions()
                     break
-                } catch NIMError.modelNotFound {
-                    // 목록에는 있는데 호출이 안 되는 모델 → 다음 후보로
-                    unusableModels.insert(modelID)
-                    cachedNoteModel = nil
+                } catch NIMError.unauthorized {
+                    model.library.setWaiting(.nim, for: id)
+                    return
+                } catch {
+                    noteStall(error, model: fast)
+                    trace("빠른 노트 \(fast) 실패 \(seconds(since: noteStarted))초: \(error) → 다음 모델")
                 }
             }
-            guard let note else { throw NIMError.noUsableModel(available: []) }
-            try store.save(note, for: id)
-            if current.titleEdited != true, let title = note.title, !title.isEmpty {
-                current.title = title
-                try? store.save(current)
+        }
+
+        // 2단계: 정밀 노트
+        model.library.setDetail(store.loadNote(id: id) == nil ? "노트 만드는 중" : "정밀 노트 만드는 중", for: id)
+        let finalStarted = Date()
+        do {
+            var note: Note?
+            var lastError: Error = NIMError.noUsableModel(available: [])
+            // 막히면 같은 모델을 다시 기다리지 않고 다음 후보로 (kimi 무료 서버가 180초씩 응답 없던 일이 있었다)
+            for modelID in preferResponsive(try await noteModels(client: client)).prefix(2) {
+                do {
+                    trace("정밀 노트 시작 \(id) model=\(modelID) 줄 \(transcript.segments.count)")
+                    note = try await NoteGenerator.generate(
+                        transcript: transcript, manifest: current, client: client, model: modelID,
+                        limiter: nimLimiter, usage: store.usageLog,
+                        stage: Note.finalStage, timeout: 300, firstTokenTimeout: 30, maxRetries: 0
+                    )
+                    break
+                } catch NIMError.unauthorized {
+                    throw NIMError.unauthorized
+                } catch {
+                    if case NIMError.modelNotFound = error { unusableModels.insert(modelID) }
+                    noteStall(error, model: modelID)
+                    trace("정밀 노트 \(modelID) 실패: \(error) → 다음 모델")
+                    lastError = error
+                }
             }
-            trace("노트 완료 \(id) \(String(format: "%.0f", Date().timeIntervalSince(noteStarted)))초 섹션 \(note.sections.filter { !$0.items.isEmpty }.count) 항목 \(note.allLines.count) 검증필요 \(note.reviewCount)\(note.skippedReason.map { " (\($0))" } ?? "")")
-        } catch {
-            trace("노트 실패 \(id): \(error)")
-            log.error("노트 실패 \(id, privacy: .public): \(String(describing: error), privacy: .public)")
-            current.lastError = "노트 생성 실패: \(error)"
+            guard let note else { throw lastError }
+            try store.save(note, for: id)
+            applyTitle(from: note, to: &current)
+            current.lastError = nil
             try? store.save(current)
+            trace("정밀 노트 완료 \(id) \(seconds(since: finalStarted))초 (전체 \(seconds(since: noteStarted))초) 섹션 \(note.sections.filter { !$0.items.isEmpty }.count) 항목 \(note.allLines.count) 검증필요 \(note.reviewCount)\(note.skippedReason.map { " (\($0))" } ?? "")")
+        } catch {
+            let hasQuick = store.loadNote(id: id)?.isQuick == true
+            trace("정밀 노트 실패 \(id) \(seconds(since: finalStarted))초: \(error)\(hasQuick ? " → 빠른 노트 유지" : "")")
+            log.error("노트 실패 \(id, privacy: .public): \(String(describing: error), privacy: .public)")
             if case NIMError.unauthorized = error { model.library.setWaiting(.nim, for: id) }
-            model.recordingIssue = .failed("노트를 만들지 못했어요. \(error)")
+            if !hasQuick {
+                current.lastError = "노트 생성 실패: \(error)"
+                try? store.save(current)
+                model.recordingIssue = .failed("노트를 만들지 못했어요. \(error)")
+            }
         }
     }
 
-    /// 노트 모델: 앱이 켜져 있는 동안 한 번만 목록을 확인한다 (8.2).
-    private func noteModel(client: NIMClient) async throws -> String {
-        if let cachedNoteModel { return cachedNoteModel }
-        let available = try await client.listModels().filter { !unusableModels.contains($0) }
-        guard let picked = NIMModelPicker.pick(from: available) else {
-            trace("NIM 모델 목록 \(available.count)개, 쓸 만한 모델 없음: \(available.prefix(40).joined(separator: ", "))")
-            throw NIMError.noUsableModel(available: available)
+    private func applyTitle(from note: Note, to manifest: inout SessionManifest) {
+        guard manifest.titleEdited != true, let title = note.title, !title.isEmpty, title != manifest.title else { return }
+        manifest.title = title
+        try? store.save(manifest)
+    }
+
+    private func seconds(since date: Date) -> String {
+        String(format: "%.0f", Date().timeIntervalSince(date))
+    }
+
+    /// 빠른 노트 모델 후보 (질문 답변과 같은 계열, 8.2 lightning → flash 계열)
+    private func fastModels(client: NIMClient) async -> [String] {
+        if cachedFastModels.isEmpty, let available = try? await client.listModels() {
+            cachedFastModels = AnswerEngine.rankedFastModels(from: available)
+            trace("빠른 노트 모델 후보: \(cachedFastModels.joined(separator: ", "))")
         }
-        trace("노트 모델 선택: \(picked) (목록 \(available.count)개)")
-        cachedNoteModel = picked
-        return picked
+        return cachedFastModels.filter { !unusableModels.contains($0) }
+    }
+
+    /// 정밀 노트 모델 후보 (선호 순서). 앱이 켜져 있는 동안 한 번만 목록을 확인한다 (8.2).
+    private func noteModels(client: NIMClient) async throws -> [String] {
+        if cachedNoteModels.isEmpty {
+            let available = try await client.listModels()
+            cachedNoteModels = NIMModelPicker.ranked(from: available)
+            trace("노트 모델 후보: \(cachedNoteModels.joined(separator: ", ")) (목록 \(available.count)개)")
+        }
+        let usable = cachedNoteModels.filter { !unusableModels.contains($0) }
+        guard !usable.isEmpty else { throw NIMError.noUsableModel(available: cachedNoteModels) }
+        return usable
     }
 
     /// 노트를 지우고 다시 만든다 (⌘⇧R).
@@ -375,7 +454,7 @@ final class RecordingController {
 
     /// 키를 넣은 뒤 기다리던 세션을 다시 처리한다.
     func retryWaitingSessions() {
-        for manifest in store.allManifests() where manifest.state == .finalized || (manifest.state == .transcribed && !store.hasNote(id: manifest.id)) {
+        for manifest in store.allManifests() where manifest.state == .finalized || (manifest.state == .transcribed && needsNoteWork(manifest.id)) {
             model.library.setWaiting(nil, for: manifest.id)
             process(manifest)
         }

@@ -15,7 +15,11 @@ public enum NoteGenerator {
         model: String,
         limiter: RequestRateLimiter,
         usage: UsageLog? = nil,
-        template: NoteTemplate? = nil
+        template: NoteTemplate? = nil,
+        stage: String? = Note.finalStage,
+        timeout: TimeInterval = 300,
+        firstTokenTimeout: TimeInterval = 30,
+        maxRetries: Int = 3
     ) async throws -> Note {
         let template = template ?? NoteTemplate.forMode(manifest.mode)
         let characters = transcript.segments.reduce(0) { $0 + $1.text.count }
@@ -26,7 +30,8 @@ public enum NoteGenerator {
 
         let dual = Set(transcript.segments.map(\.track)).count > 1
         let messages = prompt(template: template, manifest: manifest, transcriptText: transcriptLines(transcript.segments, dual: dual, mode: manifest.mode))
-        var result = try await chatWithRetry(client: client, model: model, messages: messages, limiter: limiter, usage: usage)
+        var result = try await chatWithRetry(client: client, model: model, messages: messages, limiter: limiter, usage: usage,
+                                             timeout: timeout, firstTokenTimeout: firstTokenTimeout, maxRetries: maxRetries)
 
         var raw = parse(result.content)
         if raw == nil {
@@ -36,13 +41,15 @@ public enum NoteGenerator {
                 .assistant(String(result.content.prefix(20_000))),
                 .user("위 출력은 올바른 JSON이 아니다. 같은 내용을 지정한 JSON 형식 객체 하나로만 다시 출력하라. 다른 글은 쓰지 마라."),
             ]
-            result = try await chatWithRetry(client: client, model: model, messages: repair, limiter: limiter, usage: usage)
+            result = try await chatWithRetry(client: client, model: model, messages: repair, limiter: limiter, usage: usage,
+                                             timeout: timeout, firstTokenTimeout: firstTokenTimeout, maxRetries: maxRetries)
             raw = parse(result.content)
         }
         guard let raw else { throw NIMError.invalidResponse("노트 JSON을 읽지 못했어요") }
         var note = build(raw: raw, template: template, segments: transcript.segments)
         note.model = result.model
         note.generatedAt = .now
+        note.stage = stage
         return note
     }
 
@@ -68,7 +75,7 @@ public enum NoteGenerator {
 
         let sectionLines = template.sections.map { "- \($0.key) (\($0.title)): \($0.instruction)" }.joined(separator: "\n")
         let rules = ([
-            "모든 항목의 cites에 근거가 된 스크립트 줄 ID(예: \"S12\")를 1개 이상 넣는다. 근거가 없는 내용은 쓰지 않는다.",
+            "모든 항목의 cites에 근거가 된 스크립트 줄 ID(예: [\"S12\", \"S13\"])를 1개 이상 넣는다. cites가 빈 항목은 버려진다. 근거가 없는 내용은 쓰지 않는다.",
             "스크립트에 없는 내용은 추측해서 쓰지 않는다. 불확실하면 \"(불명확)\"이라고 쓴다.",
             "숫자·날짜·이름·용어는 스크립트 표기 그대로 쓴다.",
             "짧고 쉬운 한국어로 쓴다. 항목 하나는 한 문장이다.",
@@ -110,7 +117,10 @@ public enum NoteGenerator {
 
     // MARK: - 호출
 
-    static func chatWithRetry(client: NIMClient, model: String, messages: [ChatMessage], limiter: RequestRateLimiter, usage: UsageLog?) async throws -> ChatResult {
+    static func chatWithRetry(
+        client: NIMClient, model: String, messages: [ChatMessage], limiter: RequestRateLimiter, usage: UsageLog?,
+        timeout: TimeInterval = 300, firstTokenTimeout: TimeInterval = 30, maxRetries: Int = 3
+    ) async throws -> ChatResult {
         var attempt = 0
         var jsonMode = true
         // 노트는 스크립트를 정리하는 일이라 긴 생각 단계가 필요 없다. 끄면 몇 배 빨라진다 (2026-11-18: kimi 98초 강의 267초).
@@ -119,7 +129,10 @@ public enum NoteGenerator {
             await limiter.acquire()
             let started = Date()
             do {
-                let result = try await client.chat(model: model, messages: messages, jsonMode: jsonMode, disableThinking: disableThinking)
+                let result = try await client.chatStream(
+                    model: model, messages: messages, jsonMode: jsonMode, disableThinking: disableThinking,
+                    firstTokenTimeout: firstTokenTimeout, idleTimeout: max(20, firstTokenTimeout * 1.5), totalTimeout: timeout
+                )
                 usage?.append(.init(at: .now, provider: "nim", lane: "L4", model: model, status: "200",
                                     latencyMs: Int(result.latency * 1000), promptTokens: result.promptTokens, completionTokens: result.completionTokens,
                                     reasoningCharacters: result.reasoningCharacters, thinkingDisabled: disableThinking))
@@ -137,7 +150,7 @@ public enum NoteGenerator {
                     jsonMode = false
                     continue
                 }
-                guard error.isRetryable, attempt < 3 else { throw error }
+                guard error.isRetryable, attempt < maxRetries else { throw error }
                 attempt += 1
                 let wait: Double
                 if case .rateLimited(let retryAfter) = error { wait = min(retryAfter, 60) } else { wait = [3.0, 10, 30][attempt - 1] }
@@ -230,12 +243,19 @@ public enum NoteGenerator {
 
     static func build(raw: RawNote, template: NoteTemplate, segments: [TranscriptSegment]) -> Note {
         let byID = Dictionary(segments.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let finder = CitationFinder(segments: segments)
         var sections: [Note.Section] = []
         for spec in template.sections {
             let items = (raw.sections[spec.key] ?? []).compactMap { item -> NoteLine? in
                 let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { return nil }
-                let cites = Array(Set(item.cites.filter { byID[$0] != nil })).sorted()
+                var cites = Array(Set(item.cites.filter { byID[$0] != nil })).sorted()
+                var autoLinked = false
+                if cites.isEmpty, let found = finder.bestLines(for: text) {
+                    // 모델이 인용을 빼먹음 → 글자가 많이 겹치는 줄을 근거로 붙인다
+                    cites = found.ids
+                    autoLinked = !found.confident
+                }
                 let evidence = cites.compactMap { byID[$0]?.start }.min()
                 var detail = item.answer ?? item.detail
                 if spec.style == .notices { detail = item.dueText ?? detail }
@@ -244,7 +264,7 @@ public enum NoteGenerator {
                     if detail?.isEmpty == true { detail = nil }
                 }
                 let checkNumbers = spec.style != .quiz
-                let verified = !cites.isEmpty && (!checkNumbers || numbersAppear(in: text, cites: cites, byID: byID))
+                let verified = !cites.isEmpty && !autoLinked && (!checkNumbers || numbersAppear(in: text, cites: cites, byID: byID))
                 return NoteLine(
                     text: text,
                     evidence: evidence,
@@ -279,5 +299,33 @@ public enum NoteGenerator {
         guard let regex = try? NSRegularExpression(pattern: "\\d+(?:[./:]\\d+)*") else { return [] }
         let range = NSRange(cleaned.startIndex..., in: cleaned)
         return regex.matches(in: cleaned, range: range).compactMap { Range($0.range, in: cleaned).map { String(cleaned[$0]) } }
+    }
+}
+
+
+/// 인용이 빠진 노트 문장에 근거 줄을 찾아 준다 (한글 바이그램 BM25 + 겹침 비율).
+struct CitationFinder {
+    private let segments: [TranscriptSegment]
+    private let index: BigramIndex
+
+    init(segments: [TranscriptSegment]) {
+        self.segments = segments
+        index = BigramIndex(segments.map {
+            EvidenceDocument(id: String($0.id), text: $0.text, label: "", source: .currentRecording, sessionID: "", time: $0.start)
+        })
+    }
+
+    /// 가장 비슷한 줄 최대 2개. `confident`는 문장 바이그램의 40% 이상이 그 줄들에 있을 때.
+    func bestLines(for text: String) -> (ids: [Int], confident: Bool)? {
+        let hits = index.search(text, limit: 2)
+        guard let top = hits.first else { return nil }
+        var ids = [Int(top.document.id)!]
+        if hits.count > 1, hits[1].score >= top.score * 0.6, let second = Int(hits[1].document.id) { ids.append(second) }
+        let wanted = Set(BigramIndex.tokens(text))
+        guard !wanted.isEmpty else { return nil }
+        let have = Set(ids.flatMap { id in BigramIndex.tokens(segments.first { $0.id == id }?.text ?? "") })
+        let coverage = Double(wanted.intersection(have).count) / Double(wanted.count)
+        guard coverage >= 0.2 else { return nil }
+        return (ids.sorted(), coverage >= 0.4)
     }
 }

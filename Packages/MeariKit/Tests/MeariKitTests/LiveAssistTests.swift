@@ -160,7 +160,8 @@ final class MockAnswerProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         let content = #"{"is_question":true,"kind":"hint","say":"문맥 교환이 잦아져서 처리량이 떨어져요.","points":["오버헤드가 30% 넘게 커진다"],"sources":["C1"],"confidence":"high","fallback_say":"잘 모르겠습니다"}"#
-        let body = try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": content], "finish_reason": "stop"]], "model": "m"])
+        let event = try! JSONSerialization.data(withJSONObject: ["choices": [["delta": ["content": content], "finish_reason": "stop"]], "model": "m"])
+        let body = Data(("data: " + String(data: event, encoding: .utf8)! + "\n\ndata: [DONE]\n\n").utf8)
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)

@@ -81,6 +81,15 @@ public enum AnswerEngine {
         "minimaxai/minimax-m3.1-flash",
     ]
 
+    /// 쓸 수 있는 빠른 모델을 선호 순서대로 (서버가 멈추면 다음 것으로)
+    public static func rankedFastModels(from available: [String]) -> [String] {
+        var result = fastCandidates.filter(Set(available).contains)
+        if let fallback = pickFastModel(from: available.filter { !result.contains($0) }), !result.contains(fallback) {
+            result.append(fallback)
+        }
+        return result
+    }
+
     public static func pickFastModel(from available: [String]) -> String? {
         let set = Set(available)
         if let exact = fastCandidates.first(where: set.contains) { return exact }
@@ -122,7 +131,9 @@ public enum AnswerEngine {
         let messages = prompt(question: card.question, speaker: speaker, recent: recent, evidence: tagged.map { ($0.tag, $0.document) }, mode: mode, suggestion: card.isSuggestion)
         do {
             await limiter.acquire()
-            let result = try await client.chat(model: model, messages: messages, temperature: 0.1, maxTokens: 500, jsonMode: true, disableThinking: true, timeout: 25)
+            // 듣는 중에 보는 카드라 서버가 멈추면 8초 안에 포기한다
+            let result = try await client.chatStream(model: model, messages: messages, temperature: 0.1, maxTokens: 500, jsonMode: true,
+                                                     disableThinking: true, firstTokenTimeout: 8, idleTimeout: 8, totalTimeout: 25)
             usage?.append(.init(at: .now, provider: "nim", lane: "L0", model: model, status: "200",
                                 latencyMs: Int(result.latency * 1000), promptTokens: result.promptTokens, completionTokens: result.completionTokens,
                                 reasoningCharacters: result.reasoningCharacters, thinkingDisabled: true))

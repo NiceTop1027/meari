@@ -89,6 +89,9 @@ struct NoteDetailView: View {
         if let location = lecture.location { parts.append(location) }
         if lecture.status != .recording { parts.append(MeariFormat.minutes(lecture.duration)) }
         if let reviews = lecture.note?.reviewCount, reviews > 0 { parts.append("검증 필요 \(reviews)") }
+        if lecture.note?.isQuick == true {
+            parts.append(lecture.statusDetail == "정밀 노트 만드는 중" ? "빠른 노트 · 정밀본 만드는 중" : "빠른 노트")
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -99,7 +102,9 @@ struct NoteDetailView: View {
                 NoteSectionView(section: section, context: context)
             }
             if let model = note.model {
-                Text("\(model) · 문장 끝 시각을 누르면 그 부분을 들을 수 있어요")
+                Text(note.isQuick
+                     ? "빠른 노트 (\(model)) · 정밀 노트가 만들어지면 자동으로 바뀌어요"
+                     : "\(model) · 문장 끝 시각을 누르면 그 부분을 들을 수 있어요")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .padding(.top, 28)
