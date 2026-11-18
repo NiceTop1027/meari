@@ -26,6 +26,7 @@ public enum TranscriptionPipeline {
         limiter: RequestRateLimiter,
         language: String? = "ko",
         maxConcurrent: Int = 2,
+        usage: UsageLog? = nil,
         progress: @escaping @Sendable (Progress) -> Void
     ) async throws -> Transcript {
         var cache = loadCache(store: store, id: manifest.id)
@@ -73,7 +74,10 @@ public enum TranscriptionPipeline {
                 let clip = item.clip
                 group.addTask {
                     do {
+                        let started = Date()
                         let response = try await transcribeWithRetry(client: client, limiter: limiter, wav: wav, language: language, prompt: prompt)
+                        usage?.append(.init(at: .now, provider: "groq", lane: "asr", model: client.model, status: "200",
+                                            latencyMs: Int(Date().timeIntervalSince(started) * 1000), audioSeconds: clip.duration))
                         return (key, ClipResult(track: trackName, clip: clip, response: response), nil)
                     } catch {
                         return (key, nil, error)

@@ -12,7 +12,8 @@ final class LibraryStore {
     private let sessionStore: SessionStore?
     /// 세션별 진행 상황 문구 ("전사 중 12/40")
     private var details: [Lecture.ID: String] = [:]
-    private var waitingForKey: Set<Lecture.ID> = []
+    /// 키가 없어서 멈춘 세션 (전사는 Groq, 노트는 NIM)
+    private var waiting: [Lecture.ID: KeychainStore.Account] = [:]
 
     init(courses: [Course] = [], lectures: [Lecture] = [], sessionStore: SessionStore? = nil) {
         self.courses = courses
@@ -62,9 +63,10 @@ final class LibraryStore {
             Lecture(
                 manifest: manifest,
                 transcript: manifest.state == .transcribed ? sessionStore.loadTranscript(id: manifest.id) : nil,
+                note: manifest.state == .transcribed ? sessionStore.loadNote(id: manifest.id) : nil,
                 store: sessionStore,
                 detail: details[manifest.id],
-                waitingForKey: waitingForKey.contains(manifest.id)
+                waitingFor: waiting[manifest.id]
             )
         }
         lectures = fixtureLectures + sessionLectures
@@ -77,25 +79,33 @@ final class LibraryStore {
         }
     }
 
-    func setWaitingForKey(_ waiting: Bool, for id: Lecture.ID) {
-        if waiting { waitingForKey.insert(id) } else { waitingForKey.remove(id) }
+    func setWaiting(_ account: KeychainStore.Account?, for id: Lecture.ID) {
+        waiting[id] = account
     }
 }
 
 private extension Lecture {
-    init(manifest: SessionManifest, transcript: Transcript?, store: SessionStore, detail: String?, waitingForKey: Bool) {
-        let status: LectureStatus
+    init(manifest: SessionManifest, transcript: Transcript?, note: Note?, store: SessionStore, detail: String?, waitingFor: KeychainStore.Account?) {
+        var status: LectureStatus
+        var statusDetail = detail
         switch manifest.state {
         case .recording: status = .recording
         case .stopped, .transcribing: status = .processing
-        case .finalized: status = waitingForKey ? .waitingForKey : .processing
-        case .transcribed: status = .ready
+        case .finalized: status = .processing
+        case .transcribed: status = note == nil ? .processing : .ready
         case .failed: status = .failed
         }
-        var statusDetail = detail
-        if manifest.state == .failed { statusDetail = manifest.lastError }
-        if status == .waitingForKey { statusDetail = "Groq 키를 넣으면 전사해요" }
-        if let transcript, transcript.failedClips > 0 {
+        if let waitingFor {
+            status = .waitingForKey
+            statusDetail = waitingFor == .groq ? "Groq 키를 넣으면 전사해요" : "NIM 키를 넣으면 노트를 만들어요"
+        } else if manifest.state == .failed {
+            statusDetail = manifest.lastError
+        } else if status == .processing, statusDetail == nil, let error = manifest.lastError {
+            // 지난 시도가 실패하고 지금은 돌고 있지 않음
+            status = .failed
+            statusDetail = error
+        }
+        if status == .ready, let transcript, transcript.failedClips > 0 {
             statusDetail = "조각 \(transcript.failedClips)개 전사 못 함 · 다음 실행 때 다시 시도"
         }
         self.init(
@@ -105,6 +115,7 @@ private extension Lecture {
             duration: manifest.duration,
             mode: manifest.mode,
             status: status,
+            note: note,
             transcript: transcript?.segments ?? [],
             audio: manifest.tracks.compactMap { track in
                 track.audioFile.map { LectureAudio(track: track.name, url: store.url($0, in: manifest.id), startOffset: track.startOffset) }

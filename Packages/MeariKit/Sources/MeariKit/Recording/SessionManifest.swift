@@ -57,6 +57,8 @@ public struct SessionManifest: Codable, Identifiable, Hashable, Sendable {
     public var lastError: String?
     /// 원본 파일 이름 (가져오기)
     public var originalFileName: String?
+    /// 사용자가 제목을 직접 바꿨으면 노트 제목으로 덮어쓰지 않는다
+    public var titleEdited: Bool?
 
     public init(id: String, source: Source, mode: RecordingMode, title: String, startedAt: Date, tracks: [Track]) {
         self.id = id

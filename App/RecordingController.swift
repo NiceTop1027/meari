@@ -9,7 +9,12 @@ final class RecordingController {
     private let model: AppModel
     private let store: SessionStore
     private var engine: RecordingEngine?
+    /// Groq whisper 20 RPM → 18
     private let limiter = RequestRateLimiter()
+    /// NIM 계정 전체 약 40 RPM → 예산 36 (8.3 v0: L4만)
+    private let nimLimiter = RequestRateLimiter(limit: 36)
+    private var cachedNoteModel: String?
+    private var unusableModels: Set<String> = []
     private var processing: Set<String> = []
     private let log = Logger(subsystem: "com.me.meari", category: "pipeline")
 
@@ -32,6 +37,7 @@ final class RecordingController {
     }
 
     private var isStarting = false
+    private var suggestedTitle = ""
 
     func start() async {
         guard engine == nil, !isStarting, !model.isRecordingActive else { return }
@@ -71,6 +77,7 @@ final class RecordingController {
             self.engine = engine
             var tracks: Set<String> = ["me"]
             if configuration.captureSystemAudio { tracks.insert("others") }
+            suggestedTitle = title
             model.didStartRecording(title: title, tracks: tracks, now: now)
             model.library.reloadSessions()
             trace("녹음 시작 \(engine.id) tracks=\(tracks.sorted())")
@@ -91,7 +98,7 @@ final class RecordingController {
     func stop() {
         guard let engine else { return }
         let title = model.recordingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty { engine.setTitle(title) }
+        if !title.isEmpty, title != suggestedTitle { engine.setTitle(title, edited: true) }
         let manifest = engine.stop()
         trace("녹음 종료 \(manifest.id) \(String(format: "%.1f", manifest.duration))s")
         self.engine = nil
@@ -157,18 +164,19 @@ final class RecordingController {
                 log.info("복구한 녹음 \(recovered.count)개")
             }
             model.library.reloadSessions()
-            for manifest in store.allManifests() where manifest.state == .finalized || manifest.state == .transcribing {
+            for manifest in store.allManifests()
+            where manifest.state == .finalized || manifest.state == .transcribing
+                || (manifest.state == .transcribed && !store.hasNote(id: manifest.id)) {
                 process(manifest)
             }
         }
     }
 
-    /// 마무리(필요하면) → 전사. 같은 세션을 두 번 돌리지 않는다.
+    /// 마무리(필요하면) → 전사(Groq) → 노트(NIM). 같은 세션을 두 번 돌리지 않는다.
+    /// 단계마다 결과를 세션 폴더에 남기므로, 중간에 멈춰도 다음 실행 때 남은 단계부터 이어서 한다.
     func process(_ manifest: SessionManifest) {
         guard !processing.contains(manifest.id) else { return }
         processing.insert(manifest.id)
-        let store = store
-        let limiter = limiter
         let id = manifest.id
         Task {
             defer {
@@ -177,73 +185,154 @@ final class RecordingController {
                 model.library.reloadSessions()
             }
             var current = manifest
-            if current.state == .stopped || current.state == .recording {
-                model.library.setDetail("오디오 정리 중", for: id)
-                let unfinished = current
-                do {
-                    current = try await Task.detached(priority: .utility) {
-                        try SessionFinalizer.finalize(unfinished, store: store)
-                    }.value
-                } catch {
-                    current.state = .failed
-                    current.lastError = "오디오 정리 실패: \(error)"
-                    try? store.save(current)
-                    return
+            guard await finalizeIfNeeded(&current) else { return }
+            guard await transcribeIfNeeded(&current) else { return }
+            await generateNoteIfNeeded(&current)
+        }
+    }
+
+    private func finalizeIfNeeded(_ current: inout SessionManifest) async -> Bool {
+        guard current.state == .stopped || current.state == .recording else { return true }
+        model.library.setDetail("오디오 정리 중", for: current.id)
+        let unfinished = current
+        let store = store
+        do {
+            current = try await Task.detached(priority: .utility) {
+                try SessionFinalizer.finalize(unfinished, store: store)
+            }.value
+            return true
+        } catch {
+            current.state = .failed
+            current.lastError = "오디오 정리 실패: \(error)"
+            try? store.save(current)
+            return false
+        }
+    }
+
+    private func transcribeIfNeeded(_ current: inout SessionManifest) async -> Bool {
+        guard current.state == .finalized || current.state == .transcribing else { return current.state == .transcribed }
+        let id = current.id
+        guard let key = await Self.key(.groq) else {
+            trace("Groq 키 없음 → 전사 대기 \(id)")
+            model.library.setWaiting(.groq, for: id)
+            return false
+        }
+        model.library.setWaiting(nil, for: id)
+        current.state = .transcribing
+        try? store.save(current)
+        model.library.reloadSessions()
+        model.library.setDetail("전사 준비 중", for: id)
+
+        let client = GroqClient(apiKey: key)
+        let snapshot = current
+        let library = model.library
+        do {
+            let transcript = try await TranscriptionPipeline.run(
+                manifest: snapshot, store: store, client: client, limiter: limiter, usage: store.usageLog
+            ) { progress in
+                Task { @MainActor in
+                    library.setDetail("전사 중 \(progress.completed)/\(progress.total)", for: id)
                 }
             }
-
-            guard let key = await Self.groqKey(), !key.isEmpty else {
-                trace("Groq 키 없음 → 전사 대기 \(id)")
-                model.library.setWaitingForKey(true, for: id)
-                return
-            }
-            model.library.setWaitingForKey(false, for: id)
-            current.state = .transcribing
+            try store.save(transcript, for: id)
+            trace("전사 완료 \(id) 줄 \(transcript.segments.count) 실패 조각 \(transcript.failedClips)/\(transcript.totalClips)")
+            current.state = .transcribed
+            current.lastError = nil
             try? store.save(current)
             model.library.reloadSessions()
-            model.library.setDetail("전사 준비 중", for: id)
-
-            let client = GroqClient(apiKey: key)
-            let snapshot = current
-            let library = model.library
-            do {
-                let transcript = try await TranscriptionPipeline.run(
-                    manifest: snapshot, store: store, client: client, limiter: limiter
-                ) { progress in
-                    Task { @MainActor in
-                        library.setDetail("전사 중 \(progress.completed)/\(progress.total)", for: id)
-                    }
-                }
-                try store.save(transcript, for: id)
-                trace("전사 완료 \(id) 줄 \(transcript.segments.count) 실패 조각 \(transcript.failedClips)/\(transcript.totalClips)")
-                current.state = .transcribed
-                current.lastError = nil
-                try? store.save(current)
-                log.info("전사 완료 \(id, privacy: .public) 줄 \(transcript.segments.count) 실패 조각 \(transcript.failedClips)")
-            } catch {
-                trace("전사 실패 \(id): \(error)")
-                log.error("전사 실패 \(id, privacy: .public): \(String(describing: error), privacy: .public)")
-                current.state = .finalized
-                current.lastError = String(describing: error)
-                try? store.save(current)
-                if case GroqError.unauthorized = error { model.library.setWaitingForKey(true, for: id) }
-                model.recordingIssue = .failed(String(describing: error))
-            }
+            return true
+        } catch {
+            trace("전사 실패 \(id): \(error)")
+            log.error("전사 실패 \(id, privacy: .public): \(String(describing: error), privacy: .public)")
+            current.state = .finalized
+            current.lastError = String(describing: error)
+            try? store.save(current)
+            if case GroqError.unauthorized = error { model.library.setWaiting(.groq, for: id) }
+            model.recordingIssue = .failed(String(describing: error))
+            return false
         }
+    }
+
+    private func generateNoteIfNeeded(_ current: inout SessionManifest) async {
+        let id = current.id
+        guard current.state == .transcribed, !store.hasNote(id: id), let transcript = store.loadTranscript(id: id) else { return }
+        guard let key = await Self.key(.nim) else {
+            trace("NIM 키 없음 → 노트 대기 \(id)")
+            model.library.setWaiting(.nim, for: id)
+            return
+        }
+        model.library.setWaiting(nil, for: id)
+        model.library.setDetail("노트 만드는 중", for: id)
+        let client = NIMClient(apiKey: key)
+        do {
+            var note: Note?
+            for _ in 0..<2 {
+                let modelID = try await noteModel(client: client)
+                do {
+                    trace("노트 생성 시작 \(id) model=\(modelID) 줄 \(transcript.segments.count)")
+                    note = try await NoteGenerator.generate(
+                        transcript: transcript, manifest: current, client: client,
+                        model: modelID, limiter: nimLimiter, usage: store.usageLog
+                    )
+                    break
+                } catch NIMError.modelNotFound {
+                    // 목록에는 있는데 호출이 안 되는 모델 → 다음 후보로
+                    unusableModels.insert(modelID)
+                    cachedNoteModel = nil
+                }
+            }
+            guard let note else { throw NIMError.noUsableModel(available: []) }
+            try store.save(note, for: id)
+            if current.titleEdited != true, let title = note.title, !title.isEmpty {
+                current.title = title
+                try? store.save(current)
+            }
+            trace("노트 완료 \(id) 섹션 \(note.sections.filter { !$0.items.isEmpty }.count) 항목 \(note.allLines.count) 검증필요 \(note.reviewCount)\(note.skippedReason.map { " (\($0))" } ?? "")")
+        } catch {
+            trace("노트 실패 \(id): \(error)")
+            log.error("노트 실패 \(id, privacy: .public): \(String(describing: error), privacy: .public)")
+            current.lastError = "노트 생성 실패: \(error)"
+            try? store.save(current)
+            if case NIMError.unauthorized = error { model.library.setWaiting(.nim, for: id) }
+            model.recordingIssue = .failed("노트를 만들지 못했어요. \(error)")
+        }
+    }
+
+    /// 노트 모델: 앱이 켜져 있는 동안 한 번만 목록을 확인한다 (8.2).
+    private func noteModel(client: NIMClient) async throws -> String {
+        if let cachedNoteModel { return cachedNoteModel }
+        let available = try await client.listModels().filter { !unusableModels.contains($0) }
+        guard let picked = NIMModelPicker.pick(from: available) else {
+            trace("NIM 모델 목록 \(available.count)개, 쓸 만한 모델 없음: \(available.prefix(40).joined(separator: ", "))")
+            throw NIMError.noUsableModel(available: available)
+        }
+        trace("노트 모델 선택: \(picked) (목록 \(available.count)개)")
+        cachedNoteModel = picked
+        return picked
+    }
+
+    /// 노트를 지우고 다시 만든다 (⌘⇧R).
+    func regenerateNote(for id: String) {
+        try? FileManager.default.removeItem(at: store.url("note.json", in: id))
+        guard let manifest = try? store.loadManifest(id: id) else { return }
+        model.library.reloadSessions()
+        process(manifest)
     }
 
     /// 키를 넣은 뒤 기다리던 세션을 다시 처리한다.
     func retryWaitingSessions() {
-        for manifest in store.allManifests() where manifest.state == .finalized {
-            model.library.setWaitingForKey(false, for: manifest.id)
+        for manifest in store.allManifests() where manifest.state == .finalized || (manifest.state == .transcribed && !store.hasNote(id: manifest.id)) {
+            model.library.setWaiting(nil, for: manifest.id)
             process(manifest)
         }
     }
 
     /// Keychain 읽기는 확인 창이 뜰 수 있어서 메인 스레드 밖에서 한다.
-    private static func groqKey() async -> String? {
-        await Task.detached(priority: .userInitiated) {
-            try? KeychainStore().read(.groq)
+    private static func key(_ account: KeychainStore.Account) async -> String? {
+        let value = await Task.detached(priority: .userInitiated) {
+            try? KeychainStore().read(account)
         }.value
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
 }

@@ -21,6 +21,7 @@ struct ShellCommands {
     var importFiles: () -> Void
     var openMicrophoneSettings: () -> Void
     var retryTranscription: () -> Void
+    var regenerateNote: (Lecture.ID) -> Void
 }
 
 /// 전역 단축키 기본값 (A-07). 화면에 표시할 때도 이 값을 쓴다.

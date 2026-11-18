@@ -54,6 +54,25 @@ public struct SessionStore: Sendable {
         try? readJSON(Transcript.self, from: url("transcript.json", in: id))
     }
 
+    // MARK: note
+
+    public func save(_ note: Note, for id: String) throws {
+        try writeJSON(note, to: url("note.json", in: id))
+    }
+
+    public func loadNote(id: String) -> Note? {
+        try? readJSON(Note.self, from: url("note.json", in: id))
+    }
+
+    public func hasNote(id: String) -> Bool {
+        FileManager.default.fileExists(atPath: url("note.json", in: id).path)
+    }
+
+    /// 호출 기록 (Sessions 폴더 옆)
+    public var usageLog: UsageLog {
+        UsageLog(directory: root.deletingLastPathComponent())
+    }
+
     // MARK: JSON
 
     func writeJSON<T: Encodable>(_ value: T, to url: URL) throws {

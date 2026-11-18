@@ -46,6 +46,8 @@ struct LibraryView: View {
         .frame(minWidth: 860, minHeight: 520)
         .onAppear { player.load(selectedLecture) }
         .onChange(of: selection.lectureID) { player.load(selectedLecture) }
+        // 녹음이 막 끝나 오디오 파일이 생기면 다시 불러온다
+        .onChange(of: selectedLecture?.audio) { player.load(selectedLecture) }
         .onChange(of: selection.sidebar) {
             // 다른 목록으로 가면 그 목록의 첫 강의를 고른다.
             if let id = selection.lectureID, visibleLectures.contains(where: { $0.id == id }) { return }
@@ -63,7 +65,8 @@ struct LibraryView: View {
             NoteDetailView(
                 lecture: lecture,
                 courseName: library.course(id: lecture.courseID)?.name,
-                player: player
+                player: player,
+                onRegenerate: lecture.audio.isEmpty ? nil : { commands.regenerateNote(lecture.id) }
             )
             .id(lecture.id)
         } else if library.lectures.isEmpty {
@@ -89,11 +92,11 @@ struct LibraryView: View {
         case .allNotes:
             base = library.recentLectures
         case .questions:
-            base = library.recentLectures.filter { !($0.note?.questions.isEmpty ?? true) }
+            base = library.recentLectures.filter { $0.note?.hasQuestions == true }
         case .tasks:
-            base = library.recentLectures.filter { !($0.note?.notices.isEmpty ?? true) }
+            base = library.recentLectures.filter { $0.note?.hasTasks == true }
         case .exam:
-            base = library.recentLectures.filter { !($0.note?.examPoints.isEmpty ?? true) }
+            base = library.recentLectures.filter { !($0.note?.items(NoteKey.examPoints).isEmpty ?? true) }
         case .course(let id):
             base = library.lectures(in: id)
         }
@@ -129,7 +132,7 @@ private extension Lecture {
         if displayTitle.localizedStandardContains(query) { return true }
         if transcript.contains(where: { $0.text.localizedStandardContains(query) }) { return true }
         guard let note else { return false }
-        let lines = note.summary + note.examPoints + note.concepts + note.notices + note.questions
+        let lines = note.allLines
         if lines.contains(where: { $0.text.localizedStandardContains(query) }) { return true }
         return false
     }
@@ -149,13 +152,13 @@ private struct LibrarySidebar: View {
                 Label("모든 노트", systemImage: "note.text")
                     .tag(SidebarItem.allNotes)
                 Label("질문함", systemImage: "questionmark.bubble")
-                    .badge(count { !$0.questions.isEmpty })
+                    .badge(count { $0.hasQuestions })
                     .tag(SidebarItem.questions)
                 Label("할 일 · 공지", systemImage: "checklist")
-                    .badge(count { !$0.notices.isEmpty })
+                    .badge(count { $0.hasTasks })
                     .tag(SidebarItem.tasks)
                 Label("시험 대비", systemImage: "star")
-                    .badge(count { !$0.examPoints.isEmpty })
+                    .badge(count { !$0.items(NoteKey.examPoints).isEmpty })
                     .tag(SidebarItem.exam)
             }
             if !library.courses.isEmpty {
@@ -171,7 +174,7 @@ private struct LibrarySidebar: View {
         .listStyle(.sidebar)
     }
 
-    private func count(_ predicate: (LectureNote) -> Bool) -> Int {
+    private func count(_ predicate: (Note) -> Bool) -> Int {
         library.lectures.lazy.compactMap(\.note).filter(predicate).count
     }
 }
@@ -268,4 +271,11 @@ private struct RecordToolbarButton: View {
             .help("녹음 시작 (\(Shortcut.record.label))")
         }
     }
+}
+
+extension Note {
+    /// 질문함: 교수 질문 · 미해결 질문
+    var hasQuestions: Bool { !items(NoteKey.questions).isEmpty || !items(NoteKey.openQuestions).isEmpty }
+    /// 할 일 · 공지
+    var hasTasks: Bool { !items(NoteKey.notices).isEmpty || !items(NoteKey.actions).isEmpty }
 }

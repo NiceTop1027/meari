@@ -25,7 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         openMicrophoneSettings: {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
         },
-        retryTranscription: { [weak self] in self?.recorder.retryWaitingSessions() }
+        retryTranscription: { [weak self] in self?.recorder.retryWaitingSessions() },
+        regenerateNote: { [weak self] id in self?.recorder.regenerateNote(for: id) }
     )
 
     // MARK: - 수명주기

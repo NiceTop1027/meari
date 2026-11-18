@@ -148,9 +148,10 @@ public final class RecordingEngine: @unchecked Sendable {
 
     // MARK: - 제어
 
-    public func setTitle(_ title: String) {
+    public func setTitle(_ title: String, edited: Bool = false) {
         queue.async {
             self.manifest.title = title
+            if edited { self.manifest.titleEdited = true }
             try? self.store.save(self.manifest)
         }
     }

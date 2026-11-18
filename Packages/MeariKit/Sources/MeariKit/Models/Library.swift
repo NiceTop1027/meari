@@ -32,49 +32,6 @@ public struct Course: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// 노트의 한 문장. `evidence`는 원문 구간 시작 시각(초)이다 (근거 칩).
-public struct NoteLine: Identifiable, Hashable, Codable, Sendable {
-    public let id: UUID
-    public var text: String
-    public var evidence: TimeInterval?
-    /// 공지 종류 같은 짧은 배지 ("과제", "시험" 등).
-    public var badge: String?
-
-    public init(id: UUID = UUID(), text: String, evidence: TimeInterval? = nil, badge: String? = nil) {
-        self.id = id
-        self.text = text
-        self.evidence = evidence
-        self.badge = badge
-    }
-}
-
-/// 강의 노트 템플릿(S-05)의 섹션.
-public struct LectureNote: Hashable, Codable, Sendable {
-    public var summary: [NoteLine]
-    public var examPoints: [NoteLine]
-    public var concepts: [NoteLine]
-    public var notices: [NoteLine]
-    public var questions: [NoteLine]
-
-    public init(
-        summary: [NoteLine] = [],
-        examPoints: [NoteLine] = [],
-        concepts: [NoteLine] = [],
-        notices: [NoteLine] = [],
-        questions: [NoteLine] = []
-    ) {
-        self.summary = summary
-        self.examPoints = examPoints
-        self.concepts = concepts
-        self.notices = notices
-        self.questions = questions
-    }
-
-    public var isEmpty: Bool {
-        summary.isEmpty && examPoints.isEmpty && concepts.isEmpty && notices.isEmpty && questions.isEmpty
-    }
-}
-
 public enum LectureStatus: String, Codable, Sendable {
     case recording
     case processing
@@ -109,7 +66,7 @@ public struct Lecture: Identifiable, Hashable, Codable, Sendable {
     public var location: String?
     public var mode: RecordingMode
     public var status: LectureStatus
-    public var note: LectureNote?
+    public var note: Note?
     /// 플레이어 바에 찍는 마커 위치(초).
     public var markers: [TimeInterval]
     public var transcript: [TranscriptSegment]
@@ -127,7 +84,7 @@ public struct Lecture: Identifiable, Hashable, Codable, Sendable {
         location: String? = nil,
         mode: RecordingMode = .lecture,
         status: LectureStatus = .ready,
-        note: LectureNote? = nil,
+        note: Note? = nil,
         markers: [TimeInterval] = [],
         transcript: [TranscriptSegment] = [],
         audio: [LectureAudio] = [],
