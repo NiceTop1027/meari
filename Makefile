@@ -32,9 +32,11 @@ icon:
 
 # 배포용 zip: make release → build/release/Meari-<버전>.zip (+ .sha256), 버전은 MARKETING_VERSION
 # 올리기: gh release create v<버전> build/release/Meari-<버전>.zip build/release/Meari-<버전>.zip.sha256
-RELEASE_APP := $(DERIVED)/Build/Products/Release/Meari.app
+# 릴리즈 빌드는 .noindex 폴더에 만든다 → Spotlight에 앱 사본이 하나 더 뜨지 않는다
+RELEASE_DERIVED := build/release.noindex/DerivedData
+RELEASE_APP := $(RELEASE_DERIVED)/Build/Products/Release/Meari.app
 release:
-	$(XCODEBUILD) -configuration Release build -quiet
+	xcodebuild -project Meari.xcodeproj -scheme Meari -derivedDataPath $(RELEASE_DERIVED) -configuration Release build -quiet
 	mkdir -p build/release
 	@V=$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $(RELEASE_APP)/Contents/Info.plist); \
 	ditto -c -k --sequesterRsrc --keepParent $(RELEASE_APP) build/release/Meari-$$V.zip; \
