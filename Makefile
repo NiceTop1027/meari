@@ -2,7 +2,7 @@ DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/Debug/Meari.app
 XCODEBUILD := xcodebuild -project Meari.xcodeproj -scheme Meari -derivedDataPath $(DERIVED)
 
-.PHONY: build run sample test icon clean
+.PHONY: build run sample test icon release clean
 
 build:
 	$(XCODEBUILD) -configuration Debug build -quiet
@@ -23,6 +23,17 @@ test:
 # Design/AppIcon/AppIcon.svg → App/Assets.xcassets/AppIcon.appiconset
 icon:
 	Design/AppIcon/make-appiconset.sh
+
+# 배포용 zip: make release → build/release/Meari-<버전>.zip (+ .sha256), 버전은 MARKETING_VERSION
+# 올리기: gh release create v<버전> build/release/Meari-<버전>.zip build/release/Meari-<버전>.zip.sha256
+RELEASE_APP := $(DERIVED)/Build/Products/Release/Meari.app
+release:
+	$(XCODEBUILD) -configuration Release build -quiet
+	mkdir -p build/release
+	@V=$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' $(RELEASE_APP)/Contents/Info.plist); \
+	ditto -c -k --sequesterRsrc --keepParent $(RELEASE_APP) build/release/Meari-$$V.zip; \
+	shasum -a 256 build/release/Meari-$$V.zip | awk '{print $$1}' > build/release/Meari-$$V.zip.sha256; \
+	echo "build/release/Meari-$$V.zip  $$(cat build/release/Meari-$$V.zip.sha256)"
 
 clean:
 	rm -rf build

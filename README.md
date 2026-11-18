@@ -138,6 +138,7 @@ cd meari && make run
 | `make test` | MeariKit 테스트 (38개) |
 | `make sample` | 예시 데이터로 라이브러리 띄우기 (Debug) |
 | `make icon` | `Design/AppIcon/AppIcon.svg` → 앱 아이콘 PNG |
+| `make release` | Release 빌드(유니버설) → `build/release/Meari-<버전>.zip` |
 
 ```
 meari/
