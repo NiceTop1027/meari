@@ -137,6 +137,7 @@ cd meari && make run
 | `make run` | 빌드하고 메뉴바 앱 실행 |
 | `make test` | MeariKit 테스트 (38개) |
 | `make sample` | 예시 데이터로 라이브러리 띄우기 (Debug) |
+| `make demo` | 스크린샷용 예시 화면: 라이브러리 + 녹음 중 패널 + 자막 창 (Debug, 실제 녹음 아님) |
 | `make icon` | `Design/AppIcon/AppIcon.svg` → 앱 아이콘 PNG |
 | `make release` | Release 빌드(유니버설) → `build/release/Meari-<버전>.zip` |
 

@@ -109,6 +109,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         }
         if defaults.bool(forKey: "MeariOpenLibrary") { showLibrary(selecting: nil) }
         if defaults.bool(forKey: "MeariOpenSettings") { showSettings() }
+        #if DEBUG
+        if defaults.bool(forKey: "MeariDemoLive") {
+            // 스크린샷용 예시 화면: 녹음 중 화면(자막·질문 카드·자막 창)을 띄운다. 실제로 녹음하지 않는다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                self.model.didStartRecording(title: "운영체제 7주차", tracks: ["me"])
+                self.model.liveActive = true
+                self.model.debugFillLiveSample()
+                self.model.hudVisible = true
+                self.panel.show()
+            }
+        }
+        #endif
         if defaults.bool(forKey: "MeariOpenPanel") {
             // 상태 아이콘 창이 자리 잡은 뒤에 연다.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.panel.show() }

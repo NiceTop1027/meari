@@ -2,20 +2,26 @@ DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/Debug/Meari.app
 XCODEBUILD := xcodebuild -project Meari.xcodeproj -scheme Meari -derivedDataPath $(DERIVED)
 
-.PHONY: build run sample test icon release clean
+.PHONY: build run sample demo test icon release clean
 
 build:
 	$(XCODEBUILD) -configuration Debug build -quiet
 
 # 메뉴바 앱 실행 (이미 떠 있으면 바꿔 띄운다)
 run: build
-	-pkill -x Meari
+	-pkill -x Meari && sleep 1
 	open $(APP)
 
 # 시안 E 예시 내용으로 라이브러리를 띄운다 (Debug 전용, 실제 기록 아님)
 sample: build
-	-pkill -x Meari
+	-pkill -x Meari && sleep 1
 	open $(APP) --args -MeariSampleData YES -MeariOpenLibrary YES
+
+# 스크린샷용 예시 화면 (Debug 전용, 실제 녹음·기록 아님): 라이브러리 + 녹음 중 패널 + 자막 창
+demo: build
+	-pkill -x Meari && sleep 1
+	mkdir -p build/demo-data
+	open $(APP) --args -MeariSampleData YES -MeariOpenLibrary YES -MeariDemoLive YES -MeariDataRoot $(CURDIR)/build/demo-data/Sessions
 
 test:
 	swift test --package-path Packages/MeariKit
