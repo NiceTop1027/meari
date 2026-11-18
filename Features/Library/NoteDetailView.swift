@@ -263,10 +263,11 @@ private struct ScriptList: View {
                     player.seek(to: segment.start, play: true)
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text(MeariFormat.timeOfDay(lecture.startedAt.addingTimeInterval(segment.start)))
+                        // 줄마다 구분되도록 녹음 시작부터의 경과 시간 (수업 시각은 툴팁)
+                        Text(MeariFormat.clock(segment.start))
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .frame(width: 40, alignment: .leading)
+                            .frame(width: 52, alignment: .leading)
                         if dual {
                             Text(segment.track == "me" ? "나" : (lecture.mode == .lecture ? "수업" : "상대"))
                                 .font(.caption.weight(.semibold))
@@ -290,7 +291,7 @@ private struct ScriptList: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, -6)
-                .help("\(MeariFormat.clock(segment.start))부터 듣기")
+                .help("\(MeariFormat.timeOfDay(lecture.startedAt.addingTimeInterval(segment.start)))에 한 말 · 눌러서 듣기")
                 .accessibilityLabel("\(MeariFormat.timeOfDay(lecture.startedAt.addingTimeInterval(segment.start))), \(segment.text)")
                 .accessibilityHint("이 줄부터 재생")
             }
