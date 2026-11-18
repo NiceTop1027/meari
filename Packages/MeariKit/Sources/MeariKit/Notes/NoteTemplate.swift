@@ -35,15 +35,15 @@ public struct NoteTemplate: Sendable, Identifiable {
         id: "lecture-v1",
         name: "강의 노트",
         sections: [
-            .init("summary", "요약", .paragraph, "강의 전체를 3~5문장으로. 무엇을 배웠는지 흐름대로."),
-            .init("concepts", "핵심 개념", .bullets, "\"개념 — 한 줄 정의\" 형식. 교수가 설명한 정의를 우선."),
-            .init("examples", "예시", .bullets, "교수가 든 예시·비유·사례."),
+            .init("summary", "요약", .paragraph, "강의 전체를 3~6문장으로. 무엇을 배웠는지 흐름대로."),
+            .init("concepts", "핵심 개념", .bullets, "\"개념 — 한 줄 정의\" 형식. 교수가 설명한 정의를 우선. 최대 15개."),
+            .init("examples", "예시", .bullets, "교수가 든 예시·비유·사례. 최대 8개."),
             .init("formulas", "공식", .bullets, "수식이나 계산 규칙만 (예: \"평균 대기 시간 = 대기 시간 합 ÷ 프로세스 수\"). 개념 설명은 넣지 않는다. 없으면 빈 배열."),
-            .init("exam_points", "시험 포인트", .exam, "\"시험에 나와요\", \"중요해요\", \"꼭 외우세요\"처럼 교수가 강조한 것. 강조 표현이 없으면 빈 배열."),
-            .init("professor_questions", "교수 질문", .bullets, "교수가 학생들에게 던진 질문. 답이 나왔으면 detail에 답."),
+            .init("exam_points", "시험 포인트", .exam, "\"시험에 나와요\", \"중요해요\", \"꼭 외우세요\"처럼 교수가 강조한 것. 강조 표현이 없으면 빈 배열. 최대 12개."),
+            .init("professor_questions", "교수 질문", .bullets, "교수가 학생들에게 던진 질문. 답이 나왔으면 detail에 답. 최대 8개."),
             .init("notices", "공지", .notices, "과제·시험·휴강·보강·준비물 공지. kind에 종류, due_text에 기한 원문 표현(예: \"다음 주 금요일\")."),
             .init("quiz", "복습 퀴즈", .quiz, "강의 내용으로 복습 문제 5개. text는 질문, answer는 정답. 내용이 짧으면 줄인다."),
-            .init("unknown_terms", "모르는 용어", .bullets, "설명 없이 지나간 전문 용어. 다음에 찾아볼 것."),
+            .init("unknown_terms", "모르는 용어", .bullets, "설명 없이 지나간 전문 용어. 다음에 찾아볼 것. 최대 8개."),
         ],
         extraRules: ["녹음은 대학 강의다. 말하는 사람은 대부분 교수다."]
     )

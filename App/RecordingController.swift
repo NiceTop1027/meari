@@ -117,7 +117,17 @@ final class RecordingController {
     /// 개발 확인용 (Debug 빌드에서만 stderr로). 키·오디오 내용은 쓰지 않는다.
     private func trace(_ message: String) {
         #if DEBUG
+        let line = "\(ISO8601DateFormatter().string(from: .now)) \(message)\n"
         FileHandle.standardError.write(Data("[meari] \(message)\n".utf8))
+        // 수업 뒤 처리 시간 확인용 기록 (ID·개수·시간만, 스크립트 내용 없음)
+        let url = store.root.deletingLastPathComponent().appendingPathComponent("debug.log")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: Data(line.utf8))
+            try? handle.close()
+        } else {
+            try? Data(line.utf8).write(to: url)
+        }
         #endif
         log.info("\(message, privacy: .public)")
     }
@@ -200,6 +210,7 @@ final class RecordingController {
             current = try await Task.detached(priority: .utility) {
                 try SessionFinalizer.finalize(unfinished, store: store)
             }.value
+            trace("오디오 정리 완료 \(current.id) \(String(format: "%.0f", current.duration))초 분량")
             return true
         } catch {
             current.state = .failed

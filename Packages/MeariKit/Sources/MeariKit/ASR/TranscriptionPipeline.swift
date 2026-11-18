@@ -36,7 +36,11 @@ public enum TranscriptionPipeline {
         for track in manifest.tracks {
             guard let audioFile = track.audioFile else { continue }
             let (energies, _) = try AudioTranscoder.frameEnergies(of: store.url(audioFile, in: manifest.id))
-            let clips = SpeechClipPlanner.clips(energies: energies)
+            // 녹음 후 전사(Phase 1)는 반응 속도보다 요청 수가 병목이라 조각을 길게 묶는다.
+            // Whisper 기본 창이 30초라 28초까지는 정확도 손해가 없다. 실시간 전사(Phase 2)는 더 짧게.
+            var options = SpeechClipPlanner.Options()
+            options.maxClip = 28
+            let clips = SpeechClipPlanner.clips(energies: energies, options: options)
             plan += clips.map { (track, $0) }
             log.info("\(manifest.id, privacy: .public)/\(track.name, privacy: .public) 조각 \(clips.count)개")
         }

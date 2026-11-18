@@ -127,6 +127,7 @@ public struct NIMClient: Sendable {
             struct Choice: Decodable {
                 struct Message: Decodable { var content: String?; var reasoning_content: String? }
                 var message: Message
+                var finish_reason: String?
             }
             struct Usage: Decodable { var prompt_tokens: Int?; var completion_tokens: Int? }
             var model: String?
@@ -141,6 +142,10 @@ public struct NIMClient: Sendable {
         }
         guard let content = response.choices.first?.message.content, !content.isEmpty else {
             throw NIMError.invalidResponse("빈 응답")
+        }
+        if response.choices.first?.finish_reason == "length" {
+            // max_tokens에 걸려 잘렸다 → JSON이 깨졌을 가능성이 높다
+            throw NIMError.invalidResponse("출력이 최대 길이(\(maxTokens)토큰)에서 잘렸어요")
         }
         return ChatResult(
             content: content,
