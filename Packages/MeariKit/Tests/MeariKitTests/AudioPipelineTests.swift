@@ -13,9 +13,22 @@ private func sine(seconds: Double, rate: Double = 48_000, frequency: Double = 44
     (0..<Int(seconds * rate)).map { amplitude * Float(sin(2 * .pi * frequency * Double($0) / rate)) }
 }
 
-private let repoRoot = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().deletingLastPathComponent()
+/// 테스트용 합성 녹음: 무음 1초 · 소리 3초 · 무음 1초 · 소리 3초 · 무음 0.5초 (16kHz WAV, 8.5초).
+/// 외부 음성 파일 없이 가져오기·VAD·전사 흐름을 시험한다.
+private func syntheticRecording(in dir: URL) throws -> URL {
+    let rate = 16_000.0
+    func silence(_ s: Double) -> [Float] { [Float](repeating: 0, count: Int(s * rate)) }
+    func voice(_ s: Double) -> [Float] {
+        (0..<Int(s * rate)).map { i in
+            let t = Double(i) / rate
+            return Float(0.3 * sin(2 * .pi * 180 * t) + 0.15 * sin(2 * .pi * 360 * t)) * Float(0.6 + 0.4 * sin(2 * .pi * 3 * t))
+        }
+    }
+    let samples = silence(1) + voice(3) + silence(1) + voice(3) + silence(0.5)
+    let url = dir.appendingPathComponent("synthetic-lecture.wav")
+    try AudioTranscoder.wavData(samples: samples, sampleRate: Int(rate)).write(to: url)
+    return url
+}
 
 @Suite("CAF 청크")
 struct CAFChunkTests {
@@ -134,14 +147,13 @@ struct FinalizeTests {
         #expect(abs(Double(m4a.length) / 48_000 - 2) < 0.1)
     }
 
-    @Test func importsPhase0Sample() throws {
-        let sample = repoRoot.appendingPathComponent("phase0/samples/commons_test.wav")
-        try #require(FileManager.default.fileExists(atPath: sample.path))
+    @Test func importsAudioFile() throws {
+        let sample = try syntheticRecording(in: try tempDirectory())
         let store = SessionStore(root: try tempDirectory())
         let manifest = try AudioImporter.importFile(sample, store: store)
         #expect(manifest.state == .finalized)
         #expect(manifest.source == .imported)
-        #expect(manifest.duration > 7 && manifest.duration < 10)
+        #expect(abs(manifest.duration - 8.5) < 0.1)
         #expect(FileManager.default.fileExists(atPath: store.url("me.m4a", in: manifest.id).path))
     }
 }
@@ -173,9 +185,9 @@ struct GroqTests {
         #expect(abs(segments[0].words[0].start - 10.6) < 0.001)
     }
 
-    /// 가져온 표본 → VAD 조각 → (가짜) Groq → 스크립트까지 한 번에.
+    /// 가져온 녹음 → VAD 조각 → (가짜) Groq → 스크립트까지 한 번에.
     @Test func pipelineRunsAgainstMockedGroq() async throws {
-        let sample = repoRoot.appendingPathComponent("phase0/samples/commons_test.wav")
+        let sample = try syntheticRecording(in: try tempDirectory())
         let store = SessionStore(root: try tempDirectory())
         let manifest = try AudioImporter.importFile(sample, store: store)
 
