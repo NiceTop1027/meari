@@ -25,11 +25,12 @@ final class StatusItemController: NSObject {
     }
 
     /// 아이콘 버튼의 화면 좌표. 아이콘이 화면에 보이지 않으면 nil.
+    /// 판단은 위치로만 한다: 화면 밖이거나 노치와 겹치면 가려진 것으로 본다.
+    /// 상태 막대 창의 occlusionState는 아이콘이 보일 때도 visible을 주지 않아서 쓰지 않는다 (2026-11-18 이 Mac에서 확인).
     var visibleButtonFrame: NSRect? {
-        guard let button = statusItem.button, let window = button.window else { return nil }
-        guard window.occlusionState.contains(.visible) else { return nil }
+        guard let button = statusItem.button, let window = button.window, window.isVisible else { return nil }
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
-        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) else { return nil }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(frame) }) else { return nil }
         if let notch = Self.notchRect(on: screen), frame.intersects(notch) { return nil }
         return frame
     }

@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
             (0.8, {
                 self.snapshotAll(suffix: "light")
                 let p = self.panel.debugWindow
-                FileHandle.standardError.write(Data("[snapshot] panel frame=\(p.frame) alpha=\(p.alphaValue)\n".utf8))
+                FileHandle.standardError.write(Data("[snapshot] panel frame=\(p.frame) alpha=\(p.alphaValue) iconHidden=\(self.model.statusItemHidden)\n".utf8))
             }),
             (0.1, { NSApp.appearance = NSAppearance(named: .darkAqua) }),
             (0.8, { self.snapshotAll(suffix: "dark") }),
