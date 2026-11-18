@@ -43,11 +43,12 @@ Swift 6 + SwiftUI + AppKit, macOS 전용 네이티브 메뉴바 앱 (최소 macO
 - 음성 인식: Groq `whisper-large-v3` (키 확인과 한국어 전사 동작 확인, 2026-11-18). 한도 초과 시 계층 전략은 PLAN 8.13.
 - LLM: NVIDIA NIM 무료 엔드포인트 (`nemotron-3.5-lightning-30b-a3b`, `kimi-k3.1-pro` 등).
 - 혼자 쓰는 도구라 요금제·계정·팀 기능은 없다.
-- 미정: 최종 앱 이름(가칭 "메아리"), 앱 아이콘.
+- 앱 이름: **메아리** (Finder·Dock·메뉴바·권한 창에 한국어로 표시, 파일 이름 `Meari.app`·번들 ID `com.me.meari`는 영문 유지. 2026-11-19 결정)
+- 앱 아이콘: **A안 "말풍선 메아리"** (`Design/AppIcon/`, 2026-11-19 시안 4개 중 선택)
 
 ## Brand Commitments
 
-- 가칭 "메아리(Meari)". 말투는 짧고 쉬운 한국어다.
+- 이름 "메아리(Meari)". 말투는 짧고 쉬운 한국어다.
 - 시각 방향: **macOS 기본(순정) 스타일로 확정** (2026-11-18, 시안 8개 중 사용자가 선택). 시스템 컨트롤·머티리얼·SF 글꼴·SF Symbols만 쓰고 커스텀 장식은 하지 않는다.
 - 완성도 기준 앱(이 앱들 옆에 두어도 어색하지 않아야 함): Apple 메모·음성 메모, Things 3, Craft 또는 Bear, Raycast.
 
