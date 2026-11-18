@@ -259,6 +259,11 @@ public enum NoteGenerator {
                 let evidence = cites.compactMap { byID[$0]?.start }.min()
                 var detail = item.answer ?? item.detail
                 if spec.style == .notices { detail = item.dueText ?? detail }
+                // 기한이 없는 공지에 "(불명확)"·"없음" 같은 자리 채움 말이 오면 기한 줄을 숨긴다
+                if let d = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   ["(불명확)", "불명확", "없음", "-", "미정", "(없음)", "n/a", "N/A"].contains(d) {
+                    detail = nil
+                }
                 if spec.style == .checklist {
                     detail = [item.owner, item.dueText ?? item.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                     if detail?.isEmpty == true { detail = nil }

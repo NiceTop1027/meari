@@ -90,6 +90,13 @@ struct NoteGeneratorTests {
         #expect(unrelated.needsReview)
     }
 
+    @Test func placeholderDueTextIsHidden() throws {
+        let content = #"{"sections":{"notices":[{"text":"중간고사 범위는 5주차부터 7주차까지","kind":"시험","due_text":"(불명확)","cites":["S3"]}]}}"#
+        let note = NoteGenerator.build(raw: try #require(NoteGenerator.parse(content)), template: .lecture, segments: segments)
+        #expect(note.items("notices")[0].detail == nil)
+        #expect(note.items("notices")[0].badge == "시험")
+    }
+
     @Test func rankedModelsKeepPreferenceOrder() {
         let available = ["google/gemma-4-31b-it", "moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-super-vl-120b-a12b", "x/embed"]
         #expect(NIMModelPicker.ranked(from: available) == ["moonshotai/kimi-k3.1-pro", "nvidia/nemotron-3.5-super-vl-120b-a12b", "google/gemma-4-31b-it"])
