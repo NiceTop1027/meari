@@ -1,0 +1,28 @@
+import AppKit
+import MeariKit
+
+/// 셸 구성 요소(아이콘·패널·창)가 서로를 직접 알지 않도록 가운데에서 잇는다.
+protocol ShellCoordinator: AnyObject {
+    var commands: ShellCommands { get }
+    func togglePanel()
+    func closePanel()
+    func toggleRecording()
+    func makeQuickMenu() -> NSMenu
+    func panelVisibilityChanged(_ visible: Bool)
+}
+
+/// SwiftUI 화면이 부르는 동작.
+struct ShellCommands {
+    var toggleRecording: () -> Void
+    var togglePause: () -> Void
+    var openLibrary: (Lecture.ID?) -> Void
+    var openSettings: () -> Void
+    var togglePin: () -> Void
+}
+
+/// 전역 단축키 기본값 (A-07). 화면에 표시할 때도 이 값을 쓴다.
+enum Shortcut {
+    static let panel = (combo: HotKeyCenter.Combo.optionCommand(0x2E), label: "⌥⌘M") // kVK_ANSI_M
+    static let record = (combo: HotKeyCenter.Combo.optionCommand(0x0F), label: "⌥⌘R") // kVK_ANSI_R
+    static let pause = (combo: HotKeyCenter.Combo.optionCommand(0x23), label: "⌥⌘P") // kVK_ANSI_P
+}

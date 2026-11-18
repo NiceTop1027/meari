@@ -1,0 +1,15 @@
+# Xcode / SwiftPM
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.build/
+.swiftpm/
+Packages/MeariKit/.build/
+Packages/MeariKit/Package.resolved
+
+# macOS
+.DS_Store
+
+# Local evaluation data (PLAN 11.2)
+Eval/data/
