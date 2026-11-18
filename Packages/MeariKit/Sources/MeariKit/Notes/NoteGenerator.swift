@@ -74,6 +74,7 @@ public enum NoteGenerator {
             "짧고 쉬운 한국어로 쓴다. 항목 하나는 한 문장이다.",
             "해당 내용이 없는 섹션은 빈 배열로 둔다. 억지로 채우지 않는다.",
             "음성 인식 오류로 보이는 단어는 앞뒤 맥락으로 바로잡되, 확신이 없으면 원문 표기를 쓴다.",
+            "같은 내용을 여러 섹션에 되풀이하지 않는다. 가장 알맞은 섹션 하나에만 쓴다 (시험 포인트와 복습 퀴즈는 예외).",
         ] + template.extraRules).map { "- \($0)" }.joined(separator: "\n")
 
         let date = formattedDate(manifest.startedAt)
@@ -111,17 +112,25 @@ public enum NoteGenerator {
     static func chatWithRetry(client: NIMClient, model: String, messages: [ChatMessage], limiter: RequestRateLimiter, usage: UsageLog?) async throws -> ChatResult {
         var attempt = 0
         var jsonMode = true
+        // 노트는 스크립트를 정리하는 일이라 긴 생각 단계가 필요 없다. 끄면 몇 배 빨라진다 (2026-11-18: kimi 98초 강의 267초).
+        var disableThinking = true
         while true {
             await limiter.acquire()
             let started = Date()
             do {
-                let result = try await client.chat(model: model, messages: messages, jsonMode: jsonMode)
+                let result = try await client.chat(model: model, messages: messages, jsonMode: jsonMode, disableThinking: disableThinking)
                 usage?.append(.init(at: .now, provider: "nim", lane: "L4", model: model, status: "200",
-                                    latencyMs: Int(result.latency * 1000), promptTokens: result.promptTokens, completionTokens: result.completionTokens))
+                                    latencyMs: Int(result.latency * 1000), promptTokens: result.promptTokens, completionTokens: result.completionTokens,
+                                    reasoningCharacters: result.reasoningCharacters, thinkingDisabled: disableThinking))
                 return result
             } catch let error as NIMError {
                 usage?.append(.init(at: .now, provider: "nim", lane: "L4", model: model, status: "\(error)",
                                     latencyMs: Int(Date().timeIntervalSince(started) * 1000)))
+                if case .badRequest = error, disableThinking {
+                    // chat_template_kwargs를 받지 않는 모델 → 빼고 다시
+                    disableThinking = false
+                    continue
+                }
                 if case .badRequest = error, jsonMode {
                     // response_format을 지원하지 않는 모델 → 프롬프트만으로 JSON 요구
                     jsonMode = false

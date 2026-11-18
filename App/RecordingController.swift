@@ -264,6 +264,7 @@ final class RecordingController {
         model.library.setWaiting(nil, for: id)
         model.library.setDetail("노트 만드는 중", for: id)
         let client = NIMClient(apiKey: key)
+        let noteStarted = Date()
         do {
             var note: Note?
             for _ in 0..<2 {
@@ -287,7 +288,7 @@ final class RecordingController {
                 current.title = title
                 try? store.save(current)
             }
-            trace("노트 완료 \(id) 섹션 \(note.sections.filter { !$0.items.isEmpty }.count) 항목 \(note.allLines.count) 검증필요 \(note.reviewCount)\(note.skippedReason.map { " (\($0))" } ?? "")")
+            trace("노트 완료 \(id) \(String(format: "%.0f", Date().timeIntervalSince(noteStarted)))초 섹션 \(note.sections.filter { !$0.items.isEmpty }.count) 항목 \(note.allLines.count) 검증필요 \(note.reviewCount)\(note.skippedReason.map { " (\($0))" } ?? "")")
         } catch {
             trace("노트 실패 \(id): \(error)")
             log.error("노트 실패 \(id, privacy: .public): \(String(describing: error), privacy: .public)")

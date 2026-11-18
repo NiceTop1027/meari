@@ -85,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
                 }
             }
         }
+        if let id = defaults.string(forKey: "MeariRegenerateNote") {
+            recorder.regenerateNote(for: id)
+        }
         if let path = defaults.string(forKey: "MeariImportFile") {
             recorder.importFiles([URL(fileURLWithPath: path)])
         }

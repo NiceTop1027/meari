@@ -50,6 +50,8 @@ public struct ChatMessage: Codable, Sendable {
 
 public struct ChatResult: Sendable {
     public var content: String
+    /// 생각 단계 출력 길이 (글자 수, 없으면 0)
+    public var reasoningCharacters: Int
     public var model: String
     public var promptTokens: Int?
     public var completionTokens: Int?
@@ -91,16 +93,20 @@ public struct NIMClient: Sendable {
         temperature: Double = 0.2,
         maxTokens: Int = 8_192,
         jsonMode: Bool = true,
+        disableThinking: Bool = false,
         timeout: TimeInterval = 300
     ) async throws -> ChatResult {
         struct Body: Encodable {
             struct ResponseFormat: Encodable { var type: String }
+            struct TemplateArgs: Encodable { var thinking: Bool; var enable_thinking: Bool }
             var model: String
             var messages: [ChatMessage]
             var temperature: Double
             var max_tokens: Int
             var stream: Bool
             var response_format: ResponseFormat?
+            /// 생각 단계 끄기 (지원하는 모델만, 이름은 모델마다 달라서 둘 다 보낸다)
+            var chat_template_kwargs: TemplateArgs?
         }
         var request = URLRequest(url: baseURL.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"
@@ -110,7 +116,8 @@ public struct NIMClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONEncoder().encode(Body(
             model: model, messages: messages, temperature: temperature, max_tokens: maxTokens, stream: false,
-            response_format: jsonMode ? .init(type: "json_object") : nil
+            response_format: jsonMode ? .init(type: "json_object") : nil,
+            chat_template_kwargs: disableThinking ? .init(thinking: false, enable_thinking: false) : nil
         ))
         let started = Date()
         let (data, http) = try await send(request)
@@ -137,6 +144,7 @@ public struct NIMClient: Sendable {
         }
         return ChatResult(
             content: content,
+            reasoningCharacters: response.choices.first?.message.reasoning_content?.count ?? 0,
             model: response.model ?? model,
             promptTokens: response.usage?.prompt_tokens,
             completionTokens: response.usage?.completion_tokens,
@@ -226,6 +234,8 @@ public struct UsageLog: Sendable {
         public var promptTokens: Int?
         public var completionTokens: Int?
         public var audioSeconds: Double?
+        public var reasoningCharacters: Int?
+        public var thinkingDisabled: Bool?
     }
 
     public func append(_ entry: Entry) {
