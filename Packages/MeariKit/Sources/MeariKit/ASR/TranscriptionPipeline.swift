@@ -176,7 +176,8 @@ public enum TranscriptionPipeline {
     }
 
     /// 에코 중복 제거 (C-15 3단계): 스피커 소리가 마이크로 다시 들어가 "나" 채널에 같은 말이 적히면 숨긴다.
-    /// ±1.5초 안의 상대 줄과 글자 3-gram 자카드 유사도가 0.7을 넘으면 "나" 쪽을 뺀다.
+    /// 마이크 조각은 상대 줄보다 길어서 여러 줄을 한꺼번에 담는다. 그래서 앞뒤 1.5초 안의 상대 줄을 모두 이어 붙인 글에
+    /// "나" 줄의 글자 3-gram이 60% 넘게 들어 있으면 에코로 본다 (2026-11-19: 줄 하나씩 비교하면 4줄을 놓쳤다).
     static func removeEcho(_ segments: [TranscriptSegment]) -> [TranscriptSegment] {
         let others = segments.filter { $0.track == "others" }
         guard !others.isEmpty else { return segments }
@@ -184,9 +185,11 @@ public enum TranscriptionPipeline {
             guard segment.track == "me" else { return true }
             let grams = trigrams(segment.text)
             guard !grams.isEmpty else { return true }
-            return !others.contains { other in
-                abs(other.start - segment.start) <= 1.5 && jaccard(grams, trigrams(other.text)) > 0.7
-            }
+            let nearby = others.filter { $0.end >= segment.start - 1.5 && $0.start <= segment.end + 1.5 }
+            guard !nearby.isEmpty else { return true }
+            let otherGrams = trigrams(nearby.map(\.text).joined(separator: " "))
+            let contained = Double(grams.intersection(otherGrams).count) / Double(grams.count)
+            return contained <= 0.6
         }
     }
 
@@ -196,10 +199,7 @@ public enum TranscriptionPipeline {
         return Set((0...(chars.count - 3)).map { String(chars[$0..<$0 + 3]) })
     }
 
-    static func jaccard(_ a: Set<String>, _ b: Set<String>) -> Double {
-        let union = a.union(b).count
-        return union == 0 ? 0 : Double(a.intersection(b).count) / Double(union)
-    }
+
 
     /// Whisper 환각 대책 (T-02): 무음 확률이 높고 신뢰도가 낮은 줄, 반복이 심한 줄, 흔한 환각 문구.
     static func isLikelyHallucination(_ segment: GroqTranscription.Segment) -> Bool {

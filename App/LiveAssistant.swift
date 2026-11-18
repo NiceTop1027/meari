@@ -106,9 +106,11 @@ final class LiveAssistant {
         let recent = model.liveSegments.filter { $0.start >= now - 30 }
         guard !recent.isEmpty else { return }
         let best = recent.map { ($0, QuestionDetector.score($0.text, myNames: model.nameList)) }.max { $0.1.value < $1.1.value }!
+        // 질문이 없으면 마지막 두 줄을 "최근 얘기"로 넘겨서 말할 거리를 받는다 (질문처럼 보여 주지 않는다)
+        let question = best.1.isCandidate ? best.1.sentence : recent.suffix(2).map(\.text).joined(separator: " ")
         let card = QuestionCard(
-            id: "manual:\(Int(Date().timeIntervalSince1970))", askedAt: best.0.start, track: best.0.track,
-            question: best.1.value > 0 ? best.1.sentence : best.0.text, score: best.1.value,
+            id: "manual:\(Int(Date().timeIntervalSince1970))", askedAt: best.1.isCandidate ? best.0.start : (recent.last?.start ?? best.0.start),
+            track: best.0.track, question: question, score: best.1.value,
             addressedToMe: best.1.addressedToMe, manual: true
         )
         start(card)

@@ -101,6 +101,22 @@ struct EvidenceTests {
         #expect(result.count == 2)
         #expect(result.map(\.track) == ["others", "me"])
     }
+
+    /// 2026-11-19 시험에서 남았던 모양: 마이크 한 줄(16초)이 상대 줄 여러 개를 담는다.
+    @Test func longMicLineSpanningSeveralSystemLinesIsHidden() {
+        func seg(_ track: String, _ start: Double, _ end: Double, _ text: String) -> TranscriptSegment {
+            TranscriptSegment(id: 0, track: track, start: start, end: end, text: text, words: [], avgLogprob: -0.1, noSpeechProb: 0)
+        }
+        let result = TranscriptionPipeline.removeEcho([
+            seg("others", 19.4, 26.0, "먼저 FCFS 선입 선처리 방식은 먼저 도착한 프로세스부터 차례대로 실행합니다."),
+            seg("me", 19.5, 32.8, "먼저 FCFS 선입선 처리 방식은 먼저 도착한 프로세스부터 차례대로 실행합니다. 구현은 쉽지만 긴 작업이 앞에 있으면 뒤에 있는 짧은 작업이 오래 기다리는"),
+            seg("others", 26.4, 28.9, "구현은 쉽지만 긴 작업이 앞에 있으면"),
+            seg("others", 29.1, 32.9, "뒤에 있는 짧은 작업이 오래 기다리는 호위 효과가 생깁니다."),
+            seg("me", 33.0, 35.0, "아 그거 시험에 나온대"),
+        ])
+        #expect(result.filter { $0.track == "me" }.map(\.text) == ["아 그거 시험에 나온대"])
+        #expect(result.filter { $0.track == "others" }.count == 3)
+    }
 }
 
 @Suite("질문 답변")
@@ -121,6 +137,16 @@ struct AnswerEngineTests {
         #expect(answered.points.count == 1)
         #expect(answered.needsCheck) // "30%"는 근거에 없다
         #expect(answered.confidence == "low")
+    }
+
+    @Test func manualWithoutQuestionAsksForSuggestion() {
+        var card = QuestionCard(id: "m", askedAt: 10, track: "me", question: "라운드 로빈은 순서대로 실행합니다.", score: 0, addressedToMe: false, manual: true)
+        #expect(card.isSuggestion)
+        let messages = AnswerEngine.prompt(question: card.question, speaker: "교수", recent: [], evidence: [], mode: .lecture, suggestion: card.isSuggestion)
+        #expect(messages[1].content.contains("최근 대화에 질문이 없다"))
+        #expect(!messages[1].content.contains("질문 후보"))
+        card.score = 0.85
+        #expect(!card.isSuggestion)
     }
 
     @Test func fastModelPicker() {

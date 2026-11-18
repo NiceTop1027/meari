@@ -65,6 +65,9 @@ public struct QuestionCard: Codable, Sendable, Identifiable, Hashable {
     }
 
     public var isGeneralKnowledge: Bool { kind == "general" }
+
+    /// ⌥⌘A를 눌렀는데 최근 대화에 질문이 없었다 → 질문 대신 "말할 거리"를 제안한다 (Q-05)
+    public var isSuggestion: Bool { manual && score < QuestionDetector.candidateThreshold }
 }
 
 /// 질문 답변 (4.4.3 분류 + 4.4.5 답변을 한 번의 호출로). 근거는 로컬 검색으로 모은다.
@@ -116,7 +119,7 @@ public enum AnswerEngine {
         var card = card
         let started = Date()
         let tagged = evidence.prefix(6).enumerated().map { (tag: "C\($0.offset + 1)", document: $0.element) }
-        let messages = prompt(question: card.question, speaker: speaker, recent: recent, evidence: tagged.map { ($0.tag, $0.document) }, mode: mode)
+        let messages = prompt(question: card.question, speaker: speaker, recent: recent, evidence: tagged.map { ($0.tag, $0.document) }, mode: mode, suggestion: card.isSuggestion)
         do {
             await limiter.acquire()
             let result = try await client.chat(model: model, messages: messages, temperature: 0.1, maxTokens: 500, jsonMode: true, disableThinking: true, timeout: 25)
@@ -181,7 +184,7 @@ public enum AnswerEngine {
         var fallback_say: String?
     }
 
-    static func prompt(question: String, speaker: String, recent: [Line], evidence: [(String, EvidenceDocument)], mode: RecordingMode) -> [ChatMessage] {
+    static func prompt(question: String, speaker: String, recent: [Line], evidence: [(String, EvidenceDocument)], mode: RecordingMode, suggestion: Bool = false) -> [ChatMessage] {
         let role = mode == .lecture ? "강의를 듣는 대학생" : "대화 중인 사용자"
         let system = """
         너는 \(role)를 돕는다. 사용자는 지금 듣는 중이라 2초 안에 읽을 수 있는 짧은 답이 필요하다.
@@ -195,6 +198,28 @@ public enum AnswerEngine {
         let lectureRule = mode == .lecture
             ? "- 교수가 학생들에게 던진 질문이면 kind는 \"hint\", say에는 학생이 손 들고 말할 수 있는 한 문장 답을 쓴다. 강의 앞부분 근거를 우선 쓰고, 근거에 없으면 일반 지식으로 답하고 kind는 \"general\"로 한다.\n"
             : ""
+        if suggestion {
+            let user = """
+            최근 대화:
+            <recent>
+            \(recentText)
+            </recent>
+
+            근거:
+            <context>
+            \(contextText)
+            </context>
+
+            사용자가 직접 도움을 요청했지만 최근 대화에 질문이 없다.
+            최근 대화 흐름을 보고, 사용자가 지금 말하거나 되물어 볼 만한 것을 say에 한 문장으로 쓴다.
+            points에는 지금 얘기의 핵심을 최대 3개 쓴다. 근거에 있는 사실만 단정하고, 쓴 근거 태그를 sources에 넣는다.
+            숫자·날짜·이름은 근거 표기와 글자 그대로 같아야 한다.
+
+            출력 형식:
+            {"is_question":false,"kind":"suggestion","say":"한 문장","points":["핵심"],"sources":["C1"],"confidence":"high|medium|low","fallback_say":"안전하게 말할 문장"}
+            """
+            return [.system(system), .user(user)]
+        }
         let user = """
         최근 대화:
         <recent>

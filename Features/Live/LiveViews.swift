@@ -29,11 +29,19 @@ struct QuestionCardView: View {
                     .accessibilityLabel("질문 카드 닫기")
                 }
             }
-            Text("“\(card.question)”")
-                .font(compact ? .callout : .body)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .lineLimit(compact ? 2 : 4)
+            if card.isSuggestion {
+                Text("최근: \(card.question)")
+                    .font(compact ? .caption : .callout)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
+            } else {
+                Text("“\(card.question)”")
+                    .font(compact ? .callout : .body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(compact ? 2 : 4)
+            }
 
             switch card.state {
             case .thinking:
@@ -63,6 +71,7 @@ struct QuestionCardView: View {
     private var answer: some View {
         if let say = card.say, !say.isEmpty {
             Text(card.isGeneralKnowledge ? "(일반 지식) \(say)" : say)
+                .accessibilityLabel(card.isSuggestion ? "말할 거리: \(say)" : say)
                 .font(compact ? .callout.weight(.semibold) : .body.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -103,6 +112,7 @@ struct QuestionCardView: View {
     }
 
     private var header: String {
+        if card.isSuggestion { return "질문이 없어서 말할 거리를 찾았어요" }
         if card.manual { return "직접 물은 질문" }
         if card.addressedToMe { return "\(speaker) → 나" }
         return speaker == "교수" ? "교수 질문" : "\(speaker) 질문"
