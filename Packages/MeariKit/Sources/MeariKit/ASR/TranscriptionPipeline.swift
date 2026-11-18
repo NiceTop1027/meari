@@ -170,9 +170,35 @@ public enum TranscriptionPipeline {
                 ))
             }
         }
-        segments = removeRepeats(segments.sorted { $0.start < $1.start })
+        segments = removeEcho(removeRepeats(segments.sorted { $0.start < $1.start }))
         for i in segments.indices { segments[i].id = i }
         return segments
+    }
+
+    /// 에코 중복 제거 (C-15 3단계): 스피커 소리가 마이크로 다시 들어가 "나" 채널에 같은 말이 적히면 숨긴다.
+    /// ±1.5초 안의 상대 줄과 글자 3-gram 자카드 유사도가 0.7을 넘으면 "나" 쪽을 뺀다.
+    static func removeEcho(_ segments: [TranscriptSegment]) -> [TranscriptSegment] {
+        let others = segments.filter { $0.track == "others" }
+        guard !others.isEmpty else { return segments }
+        return segments.filter { segment in
+            guard segment.track == "me" else { return true }
+            let grams = trigrams(segment.text)
+            guard !grams.isEmpty else { return true }
+            return !others.contains { other in
+                abs(other.start - segment.start) <= 1.5 && jaccard(grams, trigrams(other.text)) > 0.7
+            }
+        }
+    }
+
+    static func trigrams(_ text: String) -> Set<String> {
+        let chars = Array(text.filter { $0.isLetter || $0.isNumber })
+        guard chars.count >= 3 else { return chars.isEmpty ? [] : [String(chars)] }
+        return Set((0...(chars.count - 3)).map { String(chars[$0..<$0 + 3]) })
+    }
+
+    static func jaccard(_ a: Set<String>, _ b: Set<String>) -> Double {
+        let union = a.union(b).count
+        return union == 0 ? 0 : Double(a.intersection(b).count) / Double(union)
     }
 
     /// Whisper 환각 대책 (T-02): 무음 확률이 높고 신뢰도가 낮은 줄, 반복이 심한 줄, 흔한 환각 문구.

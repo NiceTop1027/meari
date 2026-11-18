@@ -19,6 +19,17 @@ public struct TranscriptSegment: Codable, Hashable, Sendable, Identifiable {
     public var avgLogprob: Double?
     public var noSpeechProb: Double?
 
+    public init(id: Int, track: String, start: TimeInterval, end: TimeInterval, text: String, words: [TranscriptWord], avgLogprob: Double?, noSpeechProb: Double?) {
+        self.id = id
+        self.track = track
+        self.start = start
+        self.end = end
+        self.text = text
+        self.words = words
+        self.avgLogprob = avgLogprob
+        self.noSpeechProb = noSpeechProb
+    }
+
     /// 신뢰도가 낮아 보이는 줄 (T-09 표시용)
     public var isLowConfidence: Bool { (avgLogprob ?? 0) < -0.8 }
 }

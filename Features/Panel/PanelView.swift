@@ -348,14 +348,41 @@ private struct RecordingPanelContent: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
 
+            if let card = model.visibleCards.first {
+                QuestionCardView(
+                    card: card,
+                    speaker: model.speakerName(for: card.track).isEmpty ? "상대" : model.speakerName(for: card.track),
+                    startedAt: model.recordingStartedAt
+                ) { commands.dismissQuestion(card.id) }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+                if model.visibleCards.count > 1 {
+                    Text("질문 \(model.visibleCards.count)개 · 녹음이 끝나면 질문함에 남아요")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 8)
+                }
+            }
+
             Divider()
                 .padding(.horizontal, 14)
 
-            Text("30초마다 저장하고 있어요. 녹음이 끝나면 전사해서 노트를 만들어요.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            LiveCaptionLines(model: model, maxLines: 4)
                 .padding(14)
+
+            Divider()
+                .padding(.horizontal, 14)
+            HStack(spacing: 6) {
+                Button("자막 창 \(Shortcut.hud.label)", action: commands.toggleHUD)
+                Button("방금 질문 답해 줘 \(Shortcut.ask.label)", action: commands.answerRecentQuestion)
+                    .disabled(model.liveSegments.isEmpty)
+                Spacer()
+            }
+            .buttonStyle(.accessoryBar)
+            .font(.callout)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
     }
 }

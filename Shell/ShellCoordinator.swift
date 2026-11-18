@@ -22,6 +22,9 @@ struct ShellCommands {
     var openMicrophoneSettings: () -> Void
     var retryTranscription: () -> Void
     var regenerateNote: (Lecture.ID) -> Void
+    var toggleHUD: () -> Void
+    var answerRecentQuestion: () -> Void
+    var dismissQuestion: (String) -> Void
 }
 
 /// 전역 단축키 기본값 (A-07). 화면에 표시할 때도 이 값을 쓴다.
@@ -29,4 +32,6 @@ enum Shortcut {
     static let panel = (combo: HotKeyCenter.Combo.optionCommand(0x2E), label: "⌥⌘M") // kVK_ANSI_M
     static let record = (combo: HotKeyCenter.Combo.optionCommand(0x0F), label: "⌥⌘R") // kVK_ANSI_R
     static let pause = (combo: HotKeyCenter.Combo.optionCommand(0x23), label: "⌥⌘P") // kVK_ANSI_P
+    static let hud = (combo: HotKeyCenter.Combo.optionCommand(0x04), label: "⌥⌘H") // kVK_ANSI_H
+    static let ask = (combo: HotKeyCenter.Combo.optionCommand(0x00), label: "⌥⌘A") // kVK_ANSI_A
 }

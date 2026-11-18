@@ -30,6 +30,44 @@ final class AppModel {
     /// 녹음 시작 실패·권한 문제 (5.9)
     var recordingIssue: RecordingIssue?
 
+    // MARK: 실시간 (Phase 2 · 3)
+
+    /// 녹음 중 확정된 자막 줄 (세션 시각, 시간순)
+    var liveSegments: [TranscriptSegment] = []
+    /// 전사하러 보낸 조각 수
+    var livePending = 0
+    /// 지금 누군가 말하는 중 (VAD)
+    var isSpeaking = false
+    /// 실시간 자막이 켜져 있는지 (Groq 키가 있어야 켜진다)
+    var liveActive = false
+    /// 질문 카드 (최신이 앞)
+    var questionCards: [QuestionCard] = []
+    var hudVisible = false
+
+    var showsHUDWhileRecording: Bool {
+        didSet { UserDefaults.standard.set(showsHUDWhileRecording, forKey: DefaultsKey.showsHUD) }
+    }
+    var assistantEnabled: Bool {
+        didSet { UserDefaults.standard.set(assistantEnabled, forKey: DefaultsKey.assistant) }
+    }
+    /// 호명 감지용 이름·별칭 (쉼표로 구분)
+    var myNames: String {
+        didSet { UserDefaults.standard.set(myNames, forKey: DefaultsKey.myNames) }
+    }
+    /// 자막 글자 크기 (5.8: 12~28pt)
+    var captionFontSize: Double {
+        didSet { UserDefaults.standard.set(captionFontSize, forKey: DefaultsKey.captionSize) }
+    }
+
+    var nameList: [String] {
+        myNames.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// 보이는 질문 카드 (질문 아님·무시한 것 제외)
+    var visibleCards: [QuestionCard] {
+        questionCards.filter { $0.state != .notQuestion && $0.state != .dismissed }
+    }
+
     var showsElapsedInMenuBar: Bool {
         didSet { UserDefaults.standard.set(showsElapsedInMenuBar, forKey: DefaultsKey.showsElapsed) }
     }
@@ -42,6 +80,10 @@ final class AppModel {
         mode = defaults.string(forKey: DefaultsKey.mode).flatMap(RecordingMode.init(rawValue:)) ?? .lecture
         lectureCapturesSystemAudio = defaults.bool(forKey: DefaultsKey.lectureSystemAudio)
         showsElapsedInMenuBar = defaults.object(forKey: DefaultsKey.showsElapsed) as? Bool ?? true
+        showsHUDWhileRecording = defaults.object(forKey: DefaultsKey.showsHUD) as? Bool ?? true
+        assistantEnabled = defaults.object(forKey: DefaultsKey.assistant) as? Bool ?? true
+        myNames = defaults.string(forKey: DefaultsKey.myNames) ?? ""
+        captionFontSize = defaults.object(forKey: DefaultsKey.captionSize) as? Double ?? 17
         refreshInputDevice()
     }
 
@@ -73,6 +115,10 @@ final class AppModel {
         recordingTitle = title
         recordingTracks = tracks
         recordingIssue = nil
+        liveSegments = []
+        livePending = 0
+        isSpeaking = false
+        questionCards = []
         phase = .recording
     }
 
@@ -98,6 +144,8 @@ final class AppModel {
         systemLevel = 0
         recordingTracks = []
         recordingStartedAt = nil
+        isSpeaking = false
+        liveActive = false
         return total
     }
 }
@@ -120,4 +168,17 @@ enum DefaultsKey {
     static let mode = "recordingMode"
     static let showsElapsed = "showsElapsedInMenuBar"
     static let lectureSystemAudio = "lectureCapturesSystemAudio"
+    static let showsHUD = "showsHUDWhileRecording"
+    static let assistant = "assistantEnabled"
+    static let myNames = "myNames"
+    static let captionSize = "captionFontSize"
+}
+
+extension AppModel {
+    /// 자막에 쓰는 화자 이름
+    func speakerName(for track: String) -> String {
+        guard recordingTracks.count > 1 else { return mode == .lecture ? "교수" : "" }
+        if track == "me" { return "나" }
+        return mode == .lecture ? "수업" : "상대"
+    }
 }

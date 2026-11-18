@@ -19,10 +19,27 @@ struct GeneralSettingsView: View {
                 }
                 Toggle("녹음 중 메뉴바에 경과 시간 표시", isOn: $model.showsElapsedInMenuBar)
             }
+            Section("실시간") {
+                Toggle("녹음할 때 자막 창 띄우기", isOn: $model.showsHUDWhileRecording)
+                LabeledContent("자막 글자 크기") {
+                    HStack {
+                        Slider(value: $model.captionFontSize, in: 12...28, step: 1)
+                            .frame(width: 160)
+                        Text("\(Int(model.captionFontSize))pt").monospacedDigit().frame(width: 36, alignment: .trailing)
+                    }
+                }
+                Toggle("질문 도우미 (질문이 나오면 답 힌트 카드)", isOn: $model.assistantEnabled)
+                TextField("내 이름·별칭", text: $model.myNames, prompt: Text("예: 길동, 홍길동 (쉼표로 구분)"))
+                Text("자막은 Groq 키, 질문 도우미는 NIM 키가 있어야 켜져요. 이름을 넣으면 나를 부르는 질문을 따로 표시해요.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             Section("단축키") {
                 LabeledContent("패널 열기/닫기", value: Shortcut.panel.label)
                 LabeledContent("녹음 시작/종료", value: Shortcut.record.label)
                 LabeledContent("일시정지/재개", value: Shortcut.pause.label)
+                LabeledContent("자막 창 보이기/숨기기", value: Shortcut.hud.label)
+                LabeledContent("방금 질문 답해 줘", value: Shortcut.ask.label)
             }
         }
         .formStyle(.grouped)

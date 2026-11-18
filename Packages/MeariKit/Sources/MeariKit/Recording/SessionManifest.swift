@@ -59,6 +59,8 @@ public struct SessionManifest: Codable, Identifiable, Hashable, Sendable {
     public var originalFileName: String?
     /// 사용자가 제목을 직접 바꿨으면 노트 제목으로 덮어쓰지 않는다
     public var titleEdited: Bool?
+    /// 녹음 중 실시간 전사를 끝까지 했다 → 녹음 후 전체를 다시 전사하지 않는다
+    public var liveTranscription: Bool?
 
     public init(id: String, source: Source, mode: RecordingMode, title: String, startedAt: Date, tracks: [Track]) {
         self.id = id

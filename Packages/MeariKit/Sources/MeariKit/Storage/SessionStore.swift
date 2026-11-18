@@ -68,6 +68,21 @@ public struct SessionStore: Sendable {
         FileManager.default.fileExists(atPath: url("note.json", in: id).path)
     }
 
+    // MARK: questions (Q-06 질문 기록)
+
+    public func save(questions: [QuestionCard], for id: String) throws {
+        try writeJSON(questions, to: url("questions.json", in: id))
+    }
+
+    public func loadQuestions(id: String) -> [QuestionCard] {
+        (try? readJSON([QuestionCard].self, from: url("questions.json", in: id))) ?? []
+    }
+
+    /// 녹음 중 전사 결과가 있는지 (live-clips.json)
+    public func hasLiveTranscript(id: String) -> Bool {
+        FileManager.default.fileExists(atPath: url("live-clips.json", in: id).path)
+    }
+
     /// 호출 기록 (Sessions 폴더 옆)
     public var usageLog: UsageLog {
         UsageLog(directory: root.deletingLastPathComponent())

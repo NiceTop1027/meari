@@ -83,3 +83,27 @@ extension SessionStore {
         return SessionStore()
     }
 }
+
+#if DEBUG
+extension AppModel {
+    /// 스냅샷 확인용 자막·질문 카드 (시안 E 예시 문구, 실제 기록 아님)
+    func debugFillLiveSample() {
+        func seg(_ id: Int, _ start: Double, _ text: String) -> TranscriptSegment {
+            TranscriptSegment(id: id, track: "me", start: start, end: start + 3, text: text, words: [], avgLogprob: -0.2, noSpeechProb: 0.01)
+        }
+        liveSegments = [
+            seg(0, 1260, "그래서 퀀텀을 작게 하면 응답성은 좋아지는데…"),
+            seg(1, 1320, "타임 퀀텀을 너무 작게 잡으면 어떻게 될까요?"),
+            seg(2, 1380, "이 부분은 중간고사에 꼭 나옵니다."),
+        ]
+        var card = QuestionCard(id: "sample", askedAt: 1320, track: "me", question: "타임 퀀텀을 너무 작게 잡으면 어떻게 될까요?", score: 0.85, addressedToMe: false)
+        card.state = .answered
+        card.kind = "hint"
+        card.say = "문맥 교환이 잦아져서 오히려 처리량이 떨어집니다."
+        card.points = ["퀀텀이 너무 크면 FCFS와 비슷해진다"]
+        card.sources = [.init(tag: "C1", label: "지금 녹음 10:41", text: "문맥 교환 오버헤드", sessionID: "", time: 660, isCurrentRecording: true)]
+        card.confidence = "high"
+        questionCards = [card]
+    }
+}
+#endif

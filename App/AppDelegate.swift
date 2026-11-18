@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     private var panel: PanelController!
     private var libraryWindow: LibraryWindowController?
     private var settingsWindow: SettingsWindowController?
+    private var hud: HUDController!
     private let log = Logger(subsystem: "com.me.meari", category: "ui")
 
     lazy var commands = ShellCommands(
@@ -26,7 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
         },
         retryTranscription: { [weak self] in self?.recorder.retryWaitingSessions() },
-        regenerateNote: { [weak self] id in self?.recorder.regenerateNote(for: id) }
+        regenerateNote: { [weak self] id in self?.recorder.regenerateNote(for: id) },
+        toggleHUD: { [weak self] in self?.toggleHUD() },
+        answerRecentQuestion: { [weak self] in self?.recorder.answerRecentQuestion() },
+        dismissQuestion: { [weak self] id in self?.recorder.dismissQuestion(id) }
     )
 
     // MARK: - 수명주기
@@ -44,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         panel = PanelController(model: model, shell: self) { [weak self] in
             self?.statusItem.visibleButtonFrame
         }
+        hud = HUDController(model: model, commands: commands)
         registerHotKeys()
         recorder.resumePendingWork()
         handleLaunchArguments()
@@ -69,6 +74,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         center.register(Shortcut.panel.combo, name: "panel") { [weak self] in self?.togglePanel() }
         center.register(Shortcut.record.combo, name: "record") { [weak self] in self?.toggleRecording() }
         center.register(Shortcut.pause.combo, name: "pause") { [weak self] in self?.recorder.togglePause() }
+        center.register(Shortcut.hud.combo, name: "hud") { [weak self] in self?.toggleHUD() }
+        center.register(Shortcut.ask.combo, name: "ask") { [weak self] in self?.recorder.answerRecentQuestion() }
+    }
+
+    /// ⌥⌘H 자막 창 보이기/숨기기. 녹음 중이 아니면 띄우지 않는다.
+    func toggleHUD() {
+        if model.hudVisible {
+            model.hudVisible = false
+        } else if model.isRecordingActive {
+            model.hudVisible = true
+        }
     }
 
     /// 개발 확인용 실행 인자:
@@ -116,13 +132,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
             (0.8, { self.snapshotAll(suffix: "light") }),
             (0.1, { NSApp.appearance = NSAppearance(named: .darkAqua) }),
             (0.8, { self.snapshotAll(suffix: "dark") }),
-            (0.1, { self.model.didStartRecording(title: "11월 18일 (수) 강의", tracks: ["me"]) }),
+            (0.1, {
+                self.model.didStartRecording(title: "11월 18일 (수) 강의", tracks: ["me"])
+                self.model.liveActive = true
+                self.model.hudVisible = true
+                self.model.debugFillLiveSample()
+            }),
             (0.8, {
                 DebugSnapshot.write(self.panel.debugWindow, name: "panel-recording-dark")
                 DebugSnapshot.write(self.libraryWindow?.window, name: "library-recording-dark")
+                DebugSnapshot.write(self.hud.debugWindow, name: "hud-dark")
             }),
             (0.1, { NSApp.appearance = NSAppearance(named: .aqua) }),
-            (0.8, { DebugSnapshot.write(self.panel.debugWindow, name: "panel-recording-light") }),
+            (0.8, {
+                DebugSnapshot.write(self.panel.debugWindow, name: "panel-recording-light")
+                DebugSnapshot.write(self.hud.debugWindow, name: "hud-light")
+            }),
             (0.1, { self.model.didStopRecording(); self.libraryWindow?.debugResize(to: NSSize(width: 860, height: 520)) }),
             (0.8, { DebugSnapshot.write(self.libraryWindow?.window, name: "library-min-light") }),
             (0.1, { self.showSettings() }),
@@ -213,6 +238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         if model.isRecordingActive {
             let pauseTitle = model.phase == .paused ? "재개" : "일시정지"
             menu.addItem(item(pauseTitle, #selector(menuTogglePause), key: "p"))
+            menu.addItem(item(model.hudVisible ? "자막 창 숨기기" : "자막 창 보기", #selector(menuToggleHUD), key: "h"))
+            menu.addItem(item("방금 질문 답해 줘", #selector(menuAnswerRecent), key: "a"))
         }
         menu.addItem(.separator())
 
@@ -260,6 +287,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     @objc func menuOpenLibrary() { showLibrary(selecting: nil) }
     @objc func menuOpenSettings() { showSettings() }
     @objc func menuImportFiles() { chooseFilesToImport() }
+    @objc func menuToggleHUD() { toggleHUD() }
+    @objc func menuAnswerRecent() { recorder.answerRecentQuestion() }
     @objc func menuOpenLecture(_ sender: NSMenuItem) {
         showLibrary(selecting: sender.representedObject as? String)
     }

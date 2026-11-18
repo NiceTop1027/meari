@@ -11,13 +11,16 @@ public final class RecordingEngine: @unchecked Sendable {
         public var captureMicrophone: Bool
         public var captureSystemAudio: Bool
         public var chunkSeconds: Double
+        /// 녹음 중 실시간 전사용 조각을 만든다 (T-01)
+        public var liveTranscription: Bool
 
-        public init(mode: RecordingMode, title: String, captureMicrophone: Bool = true, captureSystemAudio: Bool, chunkSeconds: Double = 30) {
+        public init(mode: RecordingMode, title: String, captureMicrophone: Bool = true, captureSystemAudio: Bool, chunkSeconds: Double = 30, liveTranscription: Bool = false) {
             self.mode = mode
             self.title = title
             self.captureMicrophone = captureMicrophone
             self.captureSystemAudio = captureSystemAudio
             self.chunkSeconds = chunkSeconds
+            self.liveTranscription = liveTranscription
         }
     }
 
@@ -25,6 +28,8 @@ public final class RecordingEngine: @unchecked Sendable {
     public struct Levels: Sendable, Equatable {
         public var microphone: Float = 0
         public var system: Float = 0
+        /// 지금 누군가 말하는 중 (실시간 전사 VAD 기준)
+        public var speaking = false
     }
 
     public enum Event: Sendable {
@@ -36,6 +41,10 @@ public final class RecordingEngine: @unchecked Sendable {
     public let store: SessionStore
     public var onLevels: (@Sendable (Levels) -> Void)?
     public var onEvent: (@Sendable (Event) -> Void)?
+    /// 실시간 전사 조각: (트랙, 세션 시작→트랙 첫 샘플 초, 조각). `setLiveClipHandler`로 정한다.
+    private var onLiveClip: (@Sendable (String, TimeInterval, LiveChunker.Clip) -> Void)?
+    /// 처리기가 정해지기 전에 나온 조각 (시작 직후)
+    private var heldClips: [(String, TimeInterval, LiveChunker.Clip)] = []
 
     private let queue = DispatchQueue(label: "com.me.meari.recording", qos: .userInitiated)
     private let log = Logger(subsystem: "com.me.meari", category: "audio")
@@ -58,6 +67,7 @@ public final class RecordingEngine: @unchecked Sendable {
         let sampleRate: Double
         let chunkFrames: Int64
         var writer: CAFChunkWriter?
+        var chunker: LiveChunker?
         var chunkIndex = 0
         var started = false
         let scratch: UnsafeMutablePointer<Float>
@@ -134,7 +144,14 @@ public final class RecordingEngine: @unchecked Sendable {
     }
 
     private func addLane(name: String, ring: AudioRingBuffer, sampleRate: Double, device: String?) {
-        lanes.append(Lane(name: name, ring: ring, sampleRate: sampleRate, chunkSeconds: configuration.chunkSeconds))
+        let lane = Lane(name: name, ring: ring, sampleRate: sampleRate, chunkSeconds: configuration.chunkSeconds)
+        if configuration.liveTranscription {
+            // 상대·수업 소리는 빨리 (3~10초), 내 마이크는 묶어서 (8.4)
+            var options = LiveChunker.Options()
+            options.maxClip = name == "others" || !configuration.captureSystemAudio ? 10 : 16
+            lane.chunker = LiveChunker(sampleRate: sampleRate, options: options)
+        }
+        lanes.append(lane)
         manifest.tracks.append(.init(name: name, device: device, sampleRate: sampleRate, chunks: [], startOffset: 0, frames: 0, droppedFrames: 0))
     }
 
@@ -147,6 +164,23 @@ public final class RecordingEngine: @unchecked Sendable {
     }
 
     // MARK: - 제어
+
+    /// 실시간 전사 조각을 받을 곳. 녹음 큐에서 바꾸므로 시작 직후에 불러도 안전하고, 그 전 조각도 넘겨준다.
+    public func setLiveClipHandler(_ handler: @escaping @Sendable (String, TimeInterval, LiveChunker.Clip) -> Void) {
+        queue.async {
+            self.onLiveClip = handler
+            for (track, offset, clip) in self.heldClips { handler(track, offset, clip) }
+            self.heldClips.removeAll()
+        }
+    }
+
+    private func deliver(_ track: String, _ offset: TimeInterval, _ clip: LiveChunker.Clip) {
+        if let onLiveClip {
+            onLiveClip(track, offset, clip)
+        } else {
+            heldClips.append((track, offset, clip))
+        }
+    }
 
     public func setTitle(_ title: String, edited: Bool = false) {
         queue.async {
@@ -171,6 +205,9 @@ public final class RecordingEngine: @unchecked Sendable {
             timer = nil
             drain()
             for (index, lane) in lanes.enumerated() {
+                if let clip = lane.chunker?.flush() {
+                    deliver(lane.name, manifest.tracks[index].startOffset, clip)
+                }
                 do {
                     try lane.writer?.close()
                 } catch {
@@ -206,6 +243,7 @@ public final class RecordingEngine: @unchecked Sendable {
             lane.sampleCount = 0
             let level = Self.normalizedLevel(rms: Float(rms))
             if lane.name == "me" { levels.microphone = level } else { levels.system = level }
+            if lane.chunker?.isSpeaking == true { levels.speaking = true }
         }
         if !isStopped { onLevels?(isPaused ? Levels() : levels) }
     }
@@ -229,6 +267,11 @@ public final class RecordingEngine: @unchecked Sendable {
                 let n = min(room, count - offset)
                 try writer.append(samples + offset, count: n)
                 manifest.tracks[index].frames += Int64(n)
+                if let chunker = lane.chunker {
+                    for clip in chunker.append(samples + offset, count: n) {
+                        deliver(lane.name, manifest.tracks[index].startOffset, clip)
+                    }
+                }
                 offset += n
                 if writer.frameCount >= lane.chunkFrames {
                     try writer.close()

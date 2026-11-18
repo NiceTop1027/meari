@@ -3,8 +3,7 @@ import Foundation
 import MeariKit
 import OSLog
 
-/// 녹음 시작·종료와 사후 처리(마무리 → 전사)를 맡는다 (6.4 · 6.5).
-/// 노트 생성(NIM)은 다음 단계에서 이 흐름 끝에 붙는다.
+/// 녹음 시작·종료, 녹음 중 실시간 자막·질문 도우미, 사후 처리(마무리 → 전사 → 노트)를 맡는다 (6.4 · 6.5).
 final class RecordingController {
     private let model: AppModel
     private let store: SessionStore
@@ -18,10 +17,18 @@ final class RecordingController {
     private var processing: Set<String> = []
     private let log = Logger(subsystem: "com.me.meari", category: "pipeline")
 
+    private lazy var assistant = LiveAssistant(
+        model: model, store: store, groqLimiter: limiter, nimLimiter: nimLimiter
+    ) { [weak self] message in self?.trace(message) }
+
     init(model: AppModel, store: SessionStore = .app) {
         self.model = model
         self.store = store
     }
+
+    /// ⌥⌘A 방금 질문 답해줘
+    func answerRecentQuestion() { assistant.answerRecentQuestion() }
+    func dismissQuestion(_ id: String) { assistant.dismiss(id) }
 
     var isRecording: Bool { engine != nil }
 
@@ -50,12 +57,16 @@ final class RecordingController {
             return
         }
         trace("마이크 권한 있음 → 엔진 시작")
+        // 실시간 자막은 Groq 키가 있을 때만 (없으면 녹음만 하고, 키를 넣으면 나중에 전사)
+        let groqKey = await Self.key(.groq)
+        let nimKey = await Self.key(.nim)
         let now = Date()
         let title = model.library.suggestedTitle(for: model.mode, at: now)
         let configuration = RecordingEngine.Configuration(
             mode: model.mode,
             title: title,
-            captureSystemAudio: model.capturesSystemAudio
+            captureSystemAudio: model.capturesSystemAudio,
+            liveTranscription: groqKey != nil
         )
         do {
             // 장치 열기는 메인 스레드 밖에서: 시스템 오디오 권한 창이 떠 있는 동안 시작이 멈춰도 화면이 굳지 않는다.
@@ -67,6 +78,7 @@ final class RecordingController {
                 Task { @MainActor in
                     model?.micLevel = levels.microphone
                     model?.systemLevel = levels.system
+                    if model?.isSpeaking != levels.speaking { model?.isSpeaking = levels.speaking }
                 }
             }
             engine.onEvent = { [weak model] event in
@@ -81,6 +93,10 @@ final class RecordingController {
             model.didStartRecording(title: title, tracks: tracks, now: now)
             model.library.reloadSessions()
             trace("녹음 시작 \(engine.id) tracks=\(tracks.sorted())")
+            if let groqKey {
+                assistant.begin(engine: engine, mode: configuration.mode, groqKey: groqKey, nimKey: nimKey)
+            }
+            if model.showsHUDWhileRecording { model.hudVisible = true }
         } catch {
             trace("녹음 시작 실패: \(error)")
             log.error("녹음 시작 실패: \(String(describing: error), privacy: .public)")
@@ -103,8 +119,22 @@ final class RecordingController {
         trace("녹음 종료 \(manifest.id) \(String(format: "%.1f", manifest.duration))s")
         self.engine = nil
         model.didStopRecording()
+        model.hudVisible = false
         model.library.reloadSessions()
-        process(manifest)
+        guard assistant.isActive else {
+            process(manifest)
+            return
+        }
+        // 마지막 조각까지 받아 적은 뒤 사후 처리 → 다시 전사하지 않고 실시간 결과를 쓴다
+        model.library.setDetail("마지막 조각 받아 적는 중", for: manifest.id)
+        let store = store
+        Task {
+            _ = await assistant.end()
+            var updated = (try? store.loadManifest(id: manifest.id)) ?? manifest
+            updated.liveTranscription = true
+            try? store.save(updated)
+            process(updated)
+        }
     }
 
     /// 앱 종료 직전: 청크만 닫는다. 마무리·전사는 다음 실행 때 이어서 한다.
@@ -237,14 +267,26 @@ final class RecordingController {
         let client = GroqClient(apiKey: key)
         let snapshot = current
         let library = model.library
-        do {
-            let transcript = try await TranscriptionPipeline.run(
-                manifest: snapshot, store: store, client: client, limiter: limiter, usage: store.usageLog
-            ) { progress in
-                Task { @MainActor in
-                    library.setDetail("전사 중 \(progress.completed)/\(progress.total)", for: id)
-                }
+        let reportProgress: @Sendable (TranscriptionPipeline.Progress) -> Void = { progress in
+            Task { @MainActor in
+                library.setDetail("전사 중 \(progress.completed)/\(progress.total)", for: id)
             }
+        }
+        do {
+            var transcript: Transcript?
+            if snapshot.liveTranscription == true {
+                // 녹음 중에 받아 적은 결과를 쓰고, 실패한 조각만 다시 보낸다 (T-02)
+                transcript = try await TranscriptionPipeline.completeFromLive(
+                    manifest: snapshot, store: store, client: client, limiter: limiter, usage: store.usageLog, progress: reportProgress
+                )
+                if transcript != nil { trace("실시간 결과로 스크립트 만듦 \(id)") }
+            }
+            if transcript == nil {
+                transcript = try await TranscriptionPipeline.run(
+                    manifest: snapshot, store: store, client: client, limiter: limiter, usage: store.usageLog, progress: reportProgress
+                )
+            }
+            guard let transcript else { return false }
             try store.save(transcript, for: id)
             trace("전사 완료 \(id) 줄 \(transcript.segments.count) 실패 조각 \(transcript.failedClips)/\(transcript.totalClips)")
             current.state = .transcribed
