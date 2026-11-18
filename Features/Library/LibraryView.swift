@@ -45,7 +45,11 @@ struct LibraryView: View {
         }
         .frame(minWidth: 860, minHeight: 520)
         .onAppear { player.load(selectedLecture) }
-        .onChange(of: selection.lectureID) { player.load(selectedLecture) }
+        .onChange(of: selection.lectureID) {
+            player.load(selectedLecture)
+            applySeekRequest()
+        }
+        .onChange(of: selection.seekRequest) { applySeekRequest() }
         // 녹음이 막 끝나 오디오 파일이 생기면 다시 불러온다
         .onChange(of: selectedLecture?.audio) { player.load(selectedLecture) }
         .onChange(of: selection.sidebar) {
@@ -59,6 +63,13 @@ struct LibraryView: View {
         library.lecture(id: selection.lectureID)
     }
 
+    /// Ask 근거에서 연 경우 그 시각부터 재생한다.
+    private func applySeekRequest() {
+        guard let request = selection.seekRequest, request.lectureID == selection.lectureID else { return }
+        player.seek(to: request.time, play: player.hasAudio)
+        selection.seekRequest = nil
+    }
+
     @ViewBuilder
     private var detail: some View {
         if let lecture = selectedLecture {
@@ -66,7 +77,8 @@ struct LibraryView: View {
                 lecture: lecture,
                 courseName: library.course(id: lecture.courseID)?.name,
                 player: player,
-                onRegenerate: lecture.audio.isEmpty ? nil : { commands.regenerateNote(lecture.id) }
+                onRegenerate: lecture.audio.isEmpty ? nil : { commands.regenerateNote(lecture.id) },
+                onAsk: lecture.transcript.isEmpty && lecture.note == nil ? nil : { commands.openAsk(lecture.id) }
             )
             .id(lecture.id)
         } else if library.lectures.isEmpty {

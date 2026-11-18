@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     private var libraryWindow: LibraryWindowController?
     private var settingsWindow: SettingsWindowController?
     private var hud: HUDController!
+    private var askModel: AskModel!
+    private var askWindow: AskWindowController?
     private let log = Logger(subsystem: "com.me.meari", category: "ui")
 
     lazy var commands = ShellCommands(
@@ -30,7 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         regenerateNote: { [weak self] id in self?.recorder.regenerateNote(for: id) },
         toggleHUD: { [weak self] in self?.toggleHUD() },
         answerRecentQuestion: { [weak self] in self?.recorder.answerRecentQuestion() },
-        dismissQuestion: { [weak self] id in self?.recorder.dismissQuestion(id) }
+        dismissQuestion: { [weak self] id in self?.recorder.dismissQuestion(id) },
+        openAsk: { [weak self] id in self?.showAsk(scope: id) },
+        ask: { [weak self] text in
+            self?.showAsk(scope: nil)
+            self?.askModel.ask(text)
+        },
+        openLecture: { [weak self] id, time in self?.showLibrary(selecting: id, at: time) }
     )
 
     // MARK: - 수명주기
@@ -44,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         library.reloadSessions()
         model = AppModel(library: library)
         recorder = RecordingController(model: model)
+        askModel = AskModel(library: library, store: .app)
         statusItem = StatusItemController(model: model, shell: self)
         panel = PanelController(model: model, shell: self) { [weak self] in
             self?.statusItem.visibleButtonFrame
@@ -76,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         center.register(Shortcut.pause.combo, name: "pause") { [weak self] in self?.recorder.togglePause() }
         center.register(Shortcut.hud.combo, name: "hud") { [weak self] in self?.toggleHUD() }
         center.register(Shortcut.ask.combo, name: "ask") { [weak self] in self?.recorder.answerRecentQuestion() }
+        center.register(Shortcut.search.combo, name: "search") { [weak self] in self?.toggleAsk() }
     }
 
     /// ⌥⌘H 자막 창 보이기/숨기기. 녹음 중이 아니면 띄우지 않는다.
@@ -109,6 +119,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         }
         if defaults.bool(forKey: "MeariOpenLibrary") { showLibrary(selecting: nil) }
         if defaults.bool(forKey: "MeariOpenSettings") { showSettings() }
+        #if DEBUG
+        if let question = defaults.string(forKey: "MeariAsk") {
+            // 확인용: Ask 창을 열고 묻는다. -MeariSnapshotDir가 있으면 답이 온 뒤 창을 PNG로 남긴다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                self.showAsk(scope: nil)
+                self.askModel.onAnswered = { [weak self] _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        DebugSnapshot.write(self?.askWindow?.window, name: "ask")
+                    }
+                }
+                self.askModel.ask(question)
+            }
+        }
+        #endif
         #if DEBUG
         if defaults.bool(forKey: "MeariDemoLive") {
             // 스크린샷용 예시 화면: 녹음 중 화면(자막·질문 카드·자막 창)을 띄운다. 실제로 녹음하지 않는다.
@@ -194,15 +219,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
 
     // MARK: - 창
 
-    func showLibrary(selecting lectureID: Lecture.ID?) {
+    func showLibrary(selecting lectureID: Lecture.ID?, at time: TimeInterval? = nil) {
         panel.close()
         if libraryWindow == nil {
             libraryWindow = LibraryWindowController(model: model, commands: commands) { [weak self] in
                 self?.updateActivationPolicy()
             }
         }
-        libraryWindow?.present(selecting: lectureID)
+        libraryWindow?.present(selecting: lectureID, at: time)
         updateActivationPolicy()
+    }
+
+    /// "메아리에게 묻기" 창 (M-02). 강의 ID를 주면 그 강의만 범위로.
+    func showAsk(scope lectureID: Lecture.ID?) {
+        panel.close()
+        if askWindow == nil {
+            askWindow = AskWindowController(ask: askModel, openSource: { [weak self] document in
+                self?.showLibrary(selecting: document.sessionID, at: document.time)
+            }) { [weak self] in
+                self?.updateActivationPolicy()
+            }
+        }
+        if lectureID != nil || askModel.turns.isEmpty { askModel.scopeLectureID = lectureID }
+        askWindow?.present()
+        updateActivationPolicy()
+    }
+
+    /// ⌥⌘K: 열려 있으면 닫고, 아니면 연다.
+    func toggleAsk() {
+        if let window = askWindow?.window, window.isVisible, window.isKeyWindow {
+            window.performClose(nil)
+        } else {
+            showAsk(scope: nil)
+        }
     }
 
     func showSettings() {
@@ -220,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
 
     /// 창이 하나라도 열려 있으면 Dock·⌘Tab에 나타나고, 모두 닫히면 메뉴바 전용으로 돌아간다 (A-05).
     private func updateActivationPolicy() {
-        let hasWindow = [libraryWindow?.window, settingsWindow?.window].contains { $0?.isVisible == true }
+        let hasWindow = [libraryWindow?.window, settingsWindow?.window, askWindow?.window].contains { $0?.isVisible == true }
         let policy: NSApplication.ActivationPolicy = hasWindow ? .regular : .accessory
         if NSApp.activationPolicy() != policy {
             NSApp.setActivationPolicy(policy)
@@ -272,6 +321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         }
         recentItem.submenu = recentMenu
         menu.addItem(recentItem)
+        let askItem = item("메아리에게 묻기…", #selector(menuOpenAsk), key: "k")
+        menu.addItem(askItem)
         menu.addItem(item("파일 가져오기…", #selector(menuImportFiles)))
         menu.addItem(item("라이브러리 열기", #selector(menuOpenLibrary)))
         menu.addItem(.separator())
@@ -300,6 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     @objc func menuOpenLibrary() { showLibrary(selecting: nil) }
     @objc func menuOpenSettings() { showSettings() }
     @objc func menuImportFiles() { chooseFilesToImport() }
+    @objc func menuOpenAsk() { showAsk(scope: nil) }
     @objc func menuToggleHUD() { toggleHUD() }
     @objc func menuAnswerRecent() { recorder.answerRecentQuestion() }
     @objc func menuOpenLecture(_ sender: NSMenuItem) {

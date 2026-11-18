@@ -30,6 +30,11 @@ public enum MeariFormat {
         formatter("M/d (E)", calendar: calendar).string(from: date)
     }
 
+    /// "11/18"
+    public static func monthDay(_ date: Date, calendar: Calendar = .current) -> String {
+        formatter("M/d", calendar: calendar).string(from: date)
+    }
+
     /// "10:30"
     public static func timeOfDay(_ date: Date, calendar: Calendar = .current) -> String {
         formatter("HH:mm", calendar: calendar).string(from: date)

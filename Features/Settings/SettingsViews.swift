@@ -40,6 +40,7 @@ struct GeneralSettingsView: View {
                 LabeledContent("일시정지/재개", value: Shortcut.pause.label)
                 LabeledContent("자막 창 보이기/숨기기", value: Shortcut.hud.label)
                 LabeledContent("방금 질문 답해 줘", value: Shortcut.ask.label)
+                LabeledContent("메아리에게 묻기", value: Shortcut.search.label)
             }
         }
         .formStyle(.grouped)

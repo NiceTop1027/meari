@@ -6,8 +6,16 @@ import SwiftUI
 /// 라이브러리에서 무엇을 보고 있는지. 패널·메뉴에서 특정 노트를 열 때 바깥에서 바꾼다.
 @Observable
 final class LibrarySelection {
+    struct SeekRequest: Equatable {
+        var lectureID: Lecture.ID
+        var time: TimeInterval
+        var token = UUID()
+    }
+
     var sidebar: SidebarItem? = .allNotes
     var lectureID: Lecture.ID?
+    /// Ask 근거 칩 등에서 "그 순간부터 재생" 요청
+    var seekRequest: SeekRequest?
 }
 
 /// 라이브러리 창 (A-05). 열면 Dock에 나타나고, 닫으면 메뉴바 전용으로 돌아간다.
@@ -39,9 +47,10 @@ final class LibraryWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func present(selecting lectureID: Lecture.ID?) {
+    func present(selecting lectureID: Lecture.ID?, at time: TimeInterval? = nil) {
         if let lectureID, let lecture = model.library.lecture(id: lectureID) {
             selection.sidebar = lecture.courseID.map(SidebarItem.course) ?? .allNotes
+            if let time { selection.seekRequest = .init(lectureID: lectureID, time: time) }
             selection.lectureID = lectureID
         }
         applyDebugWindowSize()

@@ -94,6 +94,9 @@ private struct IdlePanelContent: View {
 
             Divider()
                 .padding(.horizontal, 14)
+            AskField(commands: commands)
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
             HStack {
                 Button("파일 가져오기…", action: commands.importFiles)
                     .buttonStyle(.accessoryBar)
@@ -103,6 +106,31 @@ private struct IdlePanelContent: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
         }
+    }
+}
+
+/// 패널 아래 "지난 강의에서 묻기" 입력칸 (5.2, ⌥⌘K)
+private struct AskField: View {
+    let commands: ShellCommands
+    @State private var text = ""
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).imageScale(.small)
+            TextField("지난 강의에서 묻기…", text: $text)
+                .textFieldStyle(.plain)
+                .onSubmit {
+                    let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !question.isEmpty else { return }
+                    text = ""
+                    commands.ask(question)
+                }
+            Text(Shortcut.search.label).font(.caption).foregroundStyle(.tertiary)
+        }
+        .font(.callout)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 

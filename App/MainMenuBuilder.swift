@@ -25,6 +25,10 @@ enum MainMenuBuilder {
         add(appMenu, to: main)
 
         let fileMenu = NSMenu(title: "파일")
+        let ask = fileMenu.addItem(withTitle: "메아리에게 묻기…", action: #selector(AppDelegate.menuOpenAsk), keyEquivalent: "k")
+        ask.keyEquivalentModifierMask = [.option, .command]
+        ask.target = target
+        fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "창 닫기", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         add(fileMenu, to: main)
 

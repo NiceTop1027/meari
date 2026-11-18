@@ -25,6 +25,12 @@ struct ShellCommands {
     var toggleHUD: () -> Void
     var answerRecentQuestion: () -> Void
     var dismissQuestion: (String) -> Void
+    /// Ask 창 열기 (강의 ID를 주면 "이 강의" 범위)
+    var openAsk: (Lecture.ID?) -> Void
+    /// Ask 창을 열고 바로 묻기
+    var ask: (String) -> Void
+    /// 라이브러리에서 강의를 열고 그 시각부터 재생
+    var openLecture: (Lecture.ID, TimeInterval?) -> Void
 }
 
 /// 전역 단축키 기본값 (A-07). 화면에 표시할 때도 이 값을 쓴다.
@@ -34,4 +40,5 @@ enum Shortcut {
     static let pause = (combo: HotKeyCenter.Combo.optionCommand(0x23), label: "⌥⌘P") // kVK_ANSI_P
     static let hud = (combo: HotKeyCenter.Combo.optionCommand(0x04), label: "⌥⌘H") // kVK_ANSI_H
     static let ask = (combo: HotKeyCenter.Combo.optionCommand(0x00), label: "⌥⌘A") // kVK_ANSI_A
+    static let search = (combo: HotKeyCenter.Combo.optionCommand(0x28), label: "⌥⌘K") // kVK_ANSI_K
 }

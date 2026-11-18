@@ -7,6 +7,7 @@ struct NoteDetailView: View {
     let courseName: String?
     let player: PlayerModel
     var onRegenerate: (() -> Void)?
+    var onAsk: (() -> Void)?
 
     @State private var tab: Tab
     @State private var highlightedLine: NoteLine.ID?
@@ -16,11 +17,12 @@ struct NoteDetailView: View {
         case script
     }
 
-    init(lecture: Lecture, courseName: String?, player: PlayerModel, onRegenerate: (() -> Void)? = nil) {
+    init(lecture: Lecture, courseName: String?, player: PlayerModel, onRegenerate: (() -> Void)? = nil, onAsk: (() -> Void)? = nil) {
         self.lecture = lecture
         self.courseName = courseName
         self.player = player
         self.onRegenerate = onRegenerate
+        self.onAsk = onAsk
         // 노트가 아직 없고 스크립트만 있으면 스크립트부터 보여 준다.
         _tab = State(initialValue: lecture.note == nil && !lecture.transcript.isEmpty ? .script : .note)
     }
@@ -39,6 +41,12 @@ struct NoteDetailView: View {
                         .labelsHidden()
                         .fixedSize()
                         Spacer()
+                        if let onAsk {
+                            Button("이 강의에 묻기", systemImage: "bubble.left.and.text.bubble.right", action: onAsk)
+                                .labelStyle(.titleAndIcon)
+                                .controlSize(.small)
+                                .help("이 강의 내용으로 메아리에게 물어봐요")
+                        }
                         if let onRegenerate, lecture.note != nil {
                             Button("다시 만들기", systemImage: "arrow.clockwise", action: onRegenerate)
                                 .labelStyle(.titleAndIcon)
