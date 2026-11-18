@@ -9,7 +9,7 @@ extension LibraryStore {
             return .designSample()
         }
         #endif
-        return LibraryStore()
+        return LibraryStore(sessionStore: .app)
     }
 }
 
@@ -56,7 +56,19 @@ extension LibraryStore {
             Lecture(courseID: os.id, week: 4, topic: "시스템 콜", startedAt: day(10, 28), duration: 75 * 60, location: "공학관 301"),
             Lecture(courseID: os.id, week: 3, topic: "운영체제 구조", startedAt: day(10, 21), duration: 68 * 60, location: "공학관 301"),
         ]
-        return LibraryStore(courses: courses, lectures: lectures)
+        return LibraryStore(courses: courses, lectures: lectures, sessionStore: .app)
     }
 }
 #endif
+
+extension SessionStore {
+    /// 앱이 쓰는 세션 폴더. Debug에서는 `-MeariDataRoot <폴더>`로 바꿔 테스트가 실제 기록과 섞이지 않게 한다.
+    static var app: SessionStore {
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "MeariDataRoot") {
+            return SessionStore(root: URL(fileURLWithPath: path, isDirectory: true))
+        }
+        #endif
+        return SessionStore()
+    }
+}

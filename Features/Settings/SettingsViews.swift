@@ -46,6 +46,9 @@ struct GeneralSettingsView: View {
 
 /// Groq · NIM 키 입력 (A-06 AI 탭, 온보딩 4단계와 같은 칸). 키는 Keychain에만 저장한다.
 struct APIKeySettingsView: View {
+    /// 키를 저장하면 키를 기다리던 녹음을 전사한다.
+    var onSaved: () -> Void = {}
+
     var body: some View {
         Form {
             Section {
@@ -55,7 +58,8 @@ struct APIKeySettingsView: View {
                     prompt: "gsk_…",
                     detail: "음성 인식 (whisper-large-v3)",
                     linkTitle: "console.groq.com/keys",
-                    link: URL(string: "https://console.groq.com/keys")!
+                    link: URL(string: "https://console.groq.com/keys")!,
+                    onSaved: onSaved
                 )
                 APIKeyRow(
                     account: .nim,
@@ -63,7 +67,8 @@ struct APIKeySettingsView: View {
                     prompt: "nvapi-…",
                     detail: "노트 정리·교정 (LLM)",
                     linkTitle: "build.nvidia.com",
-                    link: URL(string: "https://build.nvidia.com")!
+                    link: URL(string: "https://build.nvidia.com")!,
+                    onSaved: onSaved
                 )
             } footer: {
                 Text("키는 이 Mac의 키체인에만 저장돼요. 파일이나 로그에는 남기지 않아요.")
@@ -83,6 +88,7 @@ private struct APIKeyRow: View {
     let detail: String
     let linkTitle: String
     let link: URL
+    var onSaved: () -> Void = {}
 
     @State private var draft = ""
     @State private var isStored = false
@@ -137,6 +143,7 @@ private struct APIKeyRow: View {
             draft = ""
             isStored = true
             message = nil
+            onSaved()
         } catch {
             message = "저장하지 못했어요: \(error)"
         }

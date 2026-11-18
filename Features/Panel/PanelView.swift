@@ -66,16 +66,115 @@ private struct IdlePanelContent: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
 
-                InputSummary(mode: model.mode, deviceName: model.inputDeviceName)
+                if model.mode == .lecture {
+                    Toggle("온라인 수업 (시스템 소리도 녹음)", isOn: $model.lectureCapturesSystemAudio)
+                        .toggleStyle(.checkbox)
+                        .font(.callout)
+                }
+
+                InputSummary(capturesSystemAudio: model.capturesSystemAudio, deviceName: model.inputDeviceName)
+
+                if let issue = model.recordingIssue {
+                    IssueBanner(issue: issue, commands: commands) { model.recordingIssue = nil }
+                }
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
+
+            if !model.library.pendingLectures.isEmpty {
+                Divider()
+                    .padding(.horizontal, 14)
+                PendingSection(lectures: model.library.pendingLectures, commands: commands)
+            }
 
             Divider()
                 .padding(.horizontal, 14)
 
             RecentNotes(library: model.library, open: commands.openLibrary)
+
+            Divider()
+                .padding(.horizontal, 14)
+            HStack {
+                Button("파일 가져오기…", action: commands.importFiles)
+                    .buttonStyle(.accessoryBar)
+                Spacer()
+            }
+            .font(.callout)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
+    }
+}
+
+/// 녹음 시작 실패·권한 안내 (5.9).
+private struct IssueBanner: View {
+    let issue: RecordingIssue
+    let commands: ShellCommands
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(issue.message)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                if issue == .microphoneDenied {
+                    Button("시스템 설정 열기", action: commands.openMicrophoneSettings)
+                }
+                Spacer()
+                Button("닫기", action: dismiss)
+            }
+            .controlSize(.small)
+        }
+        .font(.callout)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// 처리 중인 녹음 (5.2 "처리 중" 줄).
+private struct PendingSection: View {
+    let lectures: [Lecture]
+    let commands: ShellCommands
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("처리 중")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(lectures.prefix(3)) { lecture in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if lecture.status == .processing {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: lecture.status == .failed ? "exclamationmark.triangle" : "key")
+                            .foregroundStyle(.secondary)
+                            .imageScale(.small)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(lecture.displayTitle).lineLimit(1)
+                        Text(lecture.statusDetail ?? "정리 중")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .monospacedDigit()
+                    }
+                    Spacer(minLength: 4)
+                    if lecture.status == .waitingForKey {
+                        Button("키 넣기", action: commands.openSettings).controlSize(.small)
+                    } else if lecture.status == .failed {
+                        Button("다시", action: commands.retryTranscription).controlSize(.small)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 }
 
@@ -112,7 +211,7 @@ private struct PanelHeader: View {
 }
 
 private struct InputSummary: View {
-    let mode: RecordingMode
+    let capturesSystemAudio: Bool
     let deviceName: String?
 
     var body: some View {
@@ -124,7 +223,7 @@ private struct InputSummary: View {
             } else {
                 Text("마이크를 찾을 수 없어요")
             }
-            if mode.capturesSystemAudio {
+            if capturesSystemAudio {
                 Text("· 시스템 소리")
             }
         }
@@ -236,13 +335,14 @@ private struct RecordingPanelContent: View {
             .padding(.bottom, 10)
 
             VStack(spacing: 6) {
+                let dual = model.recordingTracks.contains("others")
                 LevelRow(
-                    label: model.mode.capturesSystemAudio ? "나" : "마이크",
+                    label: dual ? "나" : "마이크",
                     level: model.micLevel,
-                    trailing: model.mode.capturesSystemAudio ? nil : "\(model.mode.title) 모드"
+                    trailing: dual ? nil : "\(model.mode.title) 모드"
                 )
-                if model.mode.capturesSystemAudio {
-                    LevelRow(label: "상대", level: model.systemLevel, trailing: nil)
+                if dual {
+                    LevelRow(label: model.mode == .lecture ? "수업" : "상대", level: model.systemLevel, trailing: nil)
                 }
             }
             .padding(.horizontal, 14)
@@ -251,7 +351,7 @@ private struct RecordingPanelContent: View {
             Divider()
                 .padding(.horizontal, 14)
 
-            Text("녹음이 끝나면 전사해서 근거가 달린 노트를 만들어요.")
+            Text("30초마다 저장하고 있어요. 녹음이 끝나면 전사해서 노트를 만들어요.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

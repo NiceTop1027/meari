@@ -1,31 +1,92 @@
+import AVFoundation
 import MeariKit
 import Observation
 import SwiftUI
 
-/// 재생 상태. 오디오 파일이 생기면 AVAudioPlayer를 붙인다. 지금은 위치만 다룬다.
+/// 재생 상태 (A-05 플레이어). 채널별 m4a를 같은 시각에 맞춰 함께 튼다.
 @Observable
 final class PlayerModel {
     private(set) var duration: TimeInterval = 0
     private(set) var currentTime: TimeInterval = 0
     private(set) var isPlaying = false
-    private(set) var hasAudio = false
-    var rate: Double = 1.0
+    var hasAudio: Bool { !players.isEmpty }
+    var rate: Double = 1.0 {
+        didSet { players.forEach { $0.player.rate = Float(rate) } }
+    }
+
+    @ObservationIgnored private var players: [(player: AVAudioPlayer, offset: TimeInterval)] = []
+    @ObservationIgnored private var ticker: Timer?
 
     func load(_ lecture: Lecture?) {
-        duration = lecture?.duration ?? 0
+        stop()
+        players = (lecture?.audio ?? []).compactMap { audio in
+            guard let player = try? AVAudioPlayer(contentsOf: audio.url) else { return nil }
+            player.enableRate = true
+            player.rate = Float(rate)
+            player.prepareToPlay()
+            return (player, audio.startOffset)
+        }
+        let audioEnd = players.map { $0.offset + $0.player.duration }.max() ?? 0
+        duration = max(lecture?.duration ?? 0, audioEnd)
         currentTime = 0
-        isPlaying = false
-        hasAudio = false
     }
 
     func seek(to time: TimeInterval, play: Bool = false) {
         currentTime = min(max(0, time), duration)
-        if play, hasAudio { isPlaying = true }
+        for (player, offset) in players {
+            player.currentTime = max(0, currentTime - offset)
+        }
+        if play { start() }
     }
 
     func togglePlay() {
-        guard hasAudio else { return }
-        isPlaying.toggle()
+        isPlaying ? pause() : start()
+    }
+
+    private func start() {
+        guard let first = players.first?.player else { return }
+        if currentTime >= duration - 0.05 { seek(to: 0) }
+        let at = first.deviceCurrentTime + 0.05
+        for (player, _) in players {
+            player.rate = Float(rate)
+            player.play(atTime: at)
+        }
+        isPlaying = true
+        startTicker()
+    }
+
+    private func pause() {
+        players.forEach { $0.player.pause() }
+        isPlaying = false
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    func stop() {
+        pause()
+        players.forEach { $0.player.stop() }
+    }
+
+    private func startTicker() {
+        ticker?.invalidate()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
+    }
+
+    private func tick() {
+        guard let (player, offset) = players.first else { return }
+        if player.isPlaying {
+            currentTime = min(duration, offset + player.currentTime)
+        } else if isPlaying {
+            // 끝까지 재생됨
+            isPlaying = false
+            currentTime = duration
+            ticker?.invalidate()
+            ticker = nil
+        }
     }
 
     static let rates: [Double] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
@@ -49,6 +110,7 @@ struct PlayerBar: View {
                     .frame(width: 16)
             }
             .buttonStyle(.borderless)
+            .keyboardShortcut(.space, modifiers: [])
             .disabled(!player.hasAudio)
             .help(player.hasAudio ? "재생/정지 (Space)" : "이 강의는 오디오가 없어요")
             .accessibilityLabel(player.isPlaying ? "정지" : "재생")
@@ -62,7 +124,12 @@ struct PlayerBar: View {
                 value: player.currentTime,
                 duration: player.duration,
                 markers: lecture.markers
-            ) { player.seek(to: $0) }
+            ) { player.seek(to: $0, play: player.isPlaying) }
+
+            Text(MeariFormat.clock(player.currentTime))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
 
             Menu {
                 ForEach(PlayerModel.rates, id: \.self) { rate in
@@ -80,6 +147,7 @@ struct PlayerBar: View {
         .padding(.horizontal, 18)
         .frame(height: 44)
         .background(.bar)
+        .onDisappear { player.stop() }
     }
 }
 

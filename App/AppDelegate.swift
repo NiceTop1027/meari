@@ -1,9 +1,11 @@
 import AppKit
 import MeariKit
 import OSLog
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     private var model: AppModel!
+    private var recorder: RecordingController!
     private var statusItem: StatusItemController!
     private var panel: PanelController!
     private var libraryWindow: LibraryWindowController?
@@ -12,13 +14,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
 
     lazy var commands = ShellCommands(
         toggleRecording: { [weak self] in self?.toggleRecording() },
-        togglePause: { [weak self] in self?.model.togglePause() },
+        togglePause: { [weak self] in self?.recorder.togglePause() },
         openLibrary: { [weak self] id in self?.showLibrary(selecting: id) },
         openSettings: { [weak self] in self?.showSettings() },
         togglePin: { [weak self] in
             guard let self else { return }
             self.panel.setPinned(!self.model.isPanelPinned)
-        }
+        },
+        importFiles: { [weak self] in self?.chooseFilesToImport() },
+        openMicrophoneSettings: {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+        },
+        retryTranscription: { [weak self] in self?.recorder.retryWaitingSessions() }
     )
 
     // MARK: - 수명주기
@@ -28,13 +35,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        model = AppModel(library: LibraryStore.makeInitial())
+        let library = LibraryStore.makeInitial()
+        library.reloadSessions()
+        model = AppModel(library: library)
+        recorder = RecordingController(model: model)
         statusItem = StatusItemController(model: model, shell: self)
         panel = PanelController(model: model, shell: self) { [weak self] in
             self?.statusItem.visibleButtonFrame
         }
         registerHotKeys()
+        recorder.resumePendingWork()
         handleLaunchArguments()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // 녹음 중이면 청크를 닫고 끝낸다. 마무리·전사는 다음 실행 때 이어서 한다 (7.9).
+        recorder.stopForTermination()
+        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -50,14 +67,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         let center = HotKeyCenter.shared
         center.register(Shortcut.panel.combo, name: "panel") { [weak self] in self?.togglePanel() }
         center.register(Shortcut.record.combo, name: "record") { [weak self] in self?.toggleRecording() }
-        center.register(Shortcut.pause.combo, name: "pause") { [weak self] in self?.model.togglePause() }
+        center.register(Shortcut.pause.combo, name: "pause") { [weak self] in self?.recorder.togglePause() }
     }
 
-    /// 개발 중 확인용 실행 인자: -MeariOpenPanel YES, -MeariOpenLibrary YES, -MeariStartRecording YES
+    /// 개발 확인용 실행 인자:
+    /// -MeariOpenPanel YES · -MeariOpenLibrary YES · -MeariStartRecording YES · -MeariRecordSeconds 8 · -MeariImportFile <경로>
     private func handleLaunchArguments() {
         let defaults = UserDefaults.standard
-        if defaults.bool(forKey: "MeariStartRecording") { model.startRecording() }
+        if defaults.bool(forKey: "MeariStartRecording") {
+            Task {
+                await recorder.start()
+                let seconds = defaults.double(forKey: "MeariRecordSeconds")
+                if seconds > 0 {
+                    try? await Task.sleep(for: .seconds(seconds))
+                    recorder.stop()
+                }
+            }
+        }
+        if let path = defaults.string(forKey: "MeariImportFile") {
+            recorder.importFiles([URL(fileURLWithPath: path)])
+        }
         if defaults.bool(forKey: "MeariOpenLibrary") { showLibrary(selecting: nil) }
+        if defaults.bool(forKey: "MeariOpenSettings") { showSettings() }
         if defaults.bool(forKey: "MeariOpenPanel") {
             // 상태 아이콘 창이 자리 잡은 뒤에 연다.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.panel.show() }
@@ -69,41 +100,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
 
     #if DEBUG
     /// 확인용 장면을 차례로 띄우고 PNG로 남긴다 (라이트/다크, 대기/녹음, 1280×800/최소 크기).
+    /// 녹음 장면은 화면 상태만 바꾼다(실제 녹음 아님).
     private func runSnapshotScript() {
         let steps: [(TimeInterval, @MainActor @Sendable () -> Void)] = [
             (0.6, {
-                FileHandle.standardError.write(Data("[snapshot] status item: \(self.statusItem.debugPlacement)\n".utf8))
                 NSApp.appearance = NSAppearance(named: .aqua)
                 self.showLibrary(selecting: nil)
                 self.libraryWindow?.debugResize(to: NSSize(width: 1280, height: 800))
             }),
             (0.4, { self.panel.show() }),
-            (0.8, {
-                self.snapshotAll(suffix: "light")
-                let p = self.panel.debugWindow
-                FileHandle.standardError.write(Data("[snapshot] panel frame=\(p.frame) alpha=\(p.alphaValue) iconHidden=\(self.model.statusItemHidden)\n".utf8))
-            }),
+            (0.8, { self.snapshotAll(suffix: "light") }),
             (0.1, { NSApp.appearance = NSAppearance(named: .darkAqua) }),
             (0.8, { self.snapshotAll(suffix: "dark") }),
-            (0.1, { self.model.startRecording() }),
+            (0.1, { self.model.didStartRecording(title: "11월 18일 (수) 강의", tracks: ["me"]) }),
             (0.8, {
                 DebugSnapshot.write(self.panel.debugWindow, name: "panel-recording-dark")
                 DebugSnapshot.write(self.libraryWindow?.window, name: "library-recording-dark")
-                DebugSnapshot.write(self.statusItem.debugWindow, name: "statusitem-recording-dark")
             }),
             (0.1, { NSApp.appearance = NSAppearance(named: .aqua) }),
-            (0.8, {
-                DebugSnapshot.write(self.panel.debugWindow, name: "panel-recording-light")
-                FileHandle.standardError.write(Data("[snapshot] recording panel frame=\(self.panel.debugWindow.frame)\n".utf8))
-                DebugSnapshot.write(self.statusItem.debugWindow, name: "statusitem-recording-light")
-            }),
-            (0.1, { self.model.stopRecording(); self.libraryWindow?.debugResize(to: NSSize(width: 860, height: 520)) }),
+            (0.8, { DebugSnapshot.write(self.panel.debugWindow, name: "panel-recording-light") }),
+            (0.1, { self.model.didStopRecording(); self.libraryWindow?.debugResize(to: NSSize(width: 860, height: 520)) }),
             (0.8, { DebugSnapshot.write(self.libraryWindow?.window, name: "library-min-light") }),
             (0.1, { self.showSettings() }),
-            (0.8, {
-                DebugSnapshot.write(self.settingsWindow?.window, name: "settings-general-light")
-                FileHandle.standardError.write(Data("[snapshot] status item later: \(self.statusItem.debugPlacement)\n".utf8))
-            }),
+            (0.8, { DebugSnapshot.write(self.settingsWindow?.window, name: "settings-general-light") }),
         ]
         var delay: TimeInterval = 0
         for (wait, step) in steps {
@@ -115,7 +134,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     private func snapshotAll(suffix: String) {
         DebugSnapshot.write(panel.debugWindow, name: "panel-idle-\(suffix)")
         DebugSnapshot.write(libraryWindow?.window, name: "library-1280-\(suffix)")
-        DebugSnapshot.write(statusItem.debugWindow, name: "statusitem-idle-\(suffix)")
     }
     #endif
 
@@ -129,13 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     }
 
     func toggleRecording() {
-        if model.isRecordingActive {
-            let duration = model.stopRecording()
-            log.info("녹음 종료 \(duration, format: .fixed(precision: 1))s")
-        } else {
-            model.startRecording()
-            log.info("녹음 시작 mode=\(self.model.mode.rawValue, privacy: .public)")
-        }
+        recorder.toggle()
     }
 
     // MARK: - 창
@@ -154,7 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     func showSettings() {
         panel.close()
         if settingsWindow == nil {
-            settingsWindow = SettingsWindowController(model: model) { [weak self] in
+            settingsWindow = SettingsWindowController(model: model, onKeysChanged: { [weak self] in
+                self?.recorder.retryWaitingSessions()
+            }) { [weak self] in
                 self?.updateActivationPolicy()
             }
         }
@@ -170,6 +184,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
             NSApp.setActivationPolicy(policy)
         }
         if hasWindow { NSApp.activate() }
+    }
+
+    /// 파일 가져오기 (C-05)
+    func chooseFilesToImport() {
+        panel.close()
+        let open = NSOpenPanel()
+        open.title = "가져올 오디오 파일"
+        open.prompt = "가져오기"
+        open.allowsMultipleSelection = true
+        open.canChooseDirectories = false
+        open.allowedContentTypes = AudioImporter.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
+        NSApp.activate()
+        guard open.runModal() == .OK else { return }
+        recorder.importFiles(open.urls)
     }
 
     // MARK: - 빠른 메뉴 (A-03)
@@ -200,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
         }
         recentItem.submenu = recentMenu
         menu.addItem(recentItem)
+        menu.addItem(item("파일 가져오기…", #selector(menuImportFiles)))
         menu.addItem(item("라이브러리 열기", #selector(menuOpenLibrary)))
         menu.addItem(.separator())
         let settings = item("설정…", #selector(menuOpenSettings), key: ",")
@@ -223,10 +252,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ShellCoordinator {
     }
 
     @objc func menuToggleRecording() { toggleRecording() }
-    @objc func menuTogglePause() { model.togglePause() }
+    @objc func menuTogglePause() { recorder.togglePause() }
     @objc func menuOpenLibrary() { showLibrary(selecting: nil) }
     @objc func menuOpenSettings() { showSettings() }
+    @objc func menuImportFiles() { chooseFilesToImport() }
     @objc func menuOpenLecture(_ sender: NSMenuItem) {
-        showLibrary(selecting: sender.representedObject as? UUID)
+        showLibrary(selecting: sender.representedObject as? String)
     }
 }

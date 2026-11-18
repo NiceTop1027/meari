@@ -127,9 +127,11 @@ private extension Lecture {
     /// 바이그램 FTS가 붙기 전까지 쓰는 단순 검색.
     func matches(_ query: String) -> Bool {
         if displayTitle.localizedStandardContains(query) { return true }
+        if transcript.contains(where: { $0.text.localizedStandardContains(query) }) { return true }
         guard let note else { return false }
         let lines = note.summary + note.examPoints + note.concepts + note.notices + note.questions
-        return lines.contains { $0.text.localizedStandardContains(query) }
+        if lines.contains(where: { $0.text.localizedStandardContains(query) }) { return true }
+        return false
     }
 }
 
@@ -225,7 +227,9 @@ private struct LectureRow: View {
             Text("녹음 중")
                 .foregroundStyle(prominence == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: .systemRed)))
         case .processing:
-            Text("정리 중")
+            Text(lecture.statusDetail ?? "정리 중")
+        case .waitingForKey:
+            Text("전사 대기")
         case .failed:
             Text("처리 실패")
         case .ready:

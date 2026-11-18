@@ -7,12 +7,20 @@ struct NoteDetailView: View {
     let courseName: String?
     let player: PlayerModel
 
-    @State private var tab: Tab = .note
+    @State private var tab: Tab
     @State private var highlightedLine: NoteLine.ID?
 
     enum Tab: Hashable {
         case note
         case script
+    }
+
+    init(lecture: Lecture, courseName: String?, player: PlayerModel) {
+        self.lecture = lecture
+        self.courseName = courseName
+        self.player = player
+        // 노트가 아직 없고 스크립트만 있으면 스크립트부터 보여 준다.
+        _tab = State(initialValue: lecture.note == nil && !lecture.transcript.isEmpty ? .script : .note)
     }
 
     var body: some View {
@@ -75,21 +83,29 @@ struct NoteDetailView: View {
             NoteSection(title: "수업 중 질문", lines: note.questions, bullet: .middleDot, context: context)
         } else {
             ContentUnavailableView(
-                lecture.status == .processing ? "노트를 만드는 중이에요" : "이 강의는 아직 노트가 없어요",
+                lecture.status == .processing ? "정리하는 중이에요" : "이 강의는 아직 노트가 없어요",
                 systemImage: "doc.text",
-                description: Text("전사가 끝나면 요약·시험 포인트·핵심 개념·공지가 근거와 함께 정리돼요.")
+                description: Text(lecture.transcript.isEmpty
+                    ? "전사가 끝나면 요약·시험 포인트·핵심 개념·공지가 근거와 함께 정리돼요."
+                    : "스크립트는 준비됐어요. 노트 정리(NVIDIA NIM)는 다음 단계에서 붙여요.")
             )
             .padding(.top, 40)
         }
     }
 
+    @ViewBuilder
     private var scriptBody: some View {
-        ContentUnavailableView(
-            "스크립트가 아직 없어요",
-            systemImage: "text.alignleft",
-            description: Text("전사가 끝나면 단어를 눌러 그 순간부터 들을 수 있어요.")
-        )
-        .padding(.top, 40)
+        if lecture.transcript.isEmpty {
+            ContentUnavailableView(
+                "스크립트가 아직 없어요",
+                systemImage: "text.alignleft",
+                description: Text(lecture.statusDetail ?? "전사가 끝나면 줄을 눌러 그 순간부터 들을 수 있어요.")
+            )
+            .padding(.top, 40)
+        } else {
+            ScriptList(lecture: lecture, player: player)
+                .padding(.top, 20)
+        }
     }
 
     private var context: NoteSection.Context {
@@ -229,5 +245,56 @@ private struct NoticeBadge: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(Color(nsColor: .systemYellow).opacity(0.28), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+}
+
+
+/// 스크립트 탭 (T-08): 줄을 누르면 그 시각부터 재생하고, 재생 중인 줄을 칠한다.
+private struct ScriptList: View {
+    let lecture: Lecture
+    let player: PlayerModel
+
+    var body: some View {
+        let dual = lecture.isDualChannel
+        LazyVStack(alignment: .leading, spacing: 2) {
+            ForEach(lecture.transcript) { segment in
+                let isCurrent = player.isPlaying && player.currentTime >= segment.start && player.currentTime < segment.end
+                Button {
+                    player.seek(to: segment.start, play: true)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(MeariFormat.timeOfDay(lecture.startedAt.addingTimeInterval(segment.start)))
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 40, alignment: .leading)
+                        if dual {
+                            Text(segment.track == "me" ? "나" : (lecture.mode == .lecture ? "수업" : "상대"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, alignment: .leading)
+                        }
+                        Text(segment.text)
+                            .font(.system(size: 14))
+                            .lineSpacing(2)
+                            .foregroundStyle(segment.isLowConfidence ? .secondary : .primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .contentShape(Rectangle())
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.accentColor.opacity(isCurrent ? 0.10 : 0))
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, -6)
+                .help("\(MeariFormat.clock(segment.start))부터 듣기")
+                .accessibilityLabel("\(MeariFormat.timeOfDay(lecture.startedAt.addingTimeInterval(segment.start))), \(segment.text)")
+                .accessibilityHint("이 줄부터 재생")
+            }
+        }
+        .textSelection(.enabled)
     }
 }

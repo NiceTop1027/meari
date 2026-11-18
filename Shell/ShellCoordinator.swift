@@ -18,6 +18,9 @@ struct ShellCommands {
     var openLibrary: (Lecture.ID?) -> Void
     var openSettings: () -> Void
     var togglePin: () -> Void
+    var importFiles: () -> Void
+    var openMicrophoneSettings: () -> Void
+    var retryTranscription: () -> Void
 }
 
 /// 전역 단축키 기본값 (A-07). 화면에 표시할 때도 이 값을 쓴다.

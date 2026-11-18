@@ -5,12 +5,12 @@ import SwiftUI
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let onClose: () -> Void
 
-    init(model: AppModel, onClose: @escaping () -> Void) {
+    init(model: AppModel, onKeysChanged: @escaping () -> Void, onClose: @escaping () -> Void) {
         self.onClose = onClose
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
         tabs.addTabViewItem(Self.tab("일반", symbol: "gearshape", view: GeneralSettingsView(model: model)))
-        tabs.addTabViewItem(Self.tab("AI", symbol: "key", view: APIKeySettingsView()))
+        tabs.addTabViewItem(Self.tab("AI", symbol: "key", view: APIKeySettingsView(onSaved: onKeysChanged)))
 
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
